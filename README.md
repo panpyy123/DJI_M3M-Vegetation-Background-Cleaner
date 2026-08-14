@@ -1,5 +1,7 @@
 # VegExtract · 多光谱 TIF 植被提取软件
 
+[中文](README.md) | [English](README_EN.md)
+
 [![Tests](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions/workflows/tests.yml/badge.svg)](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
