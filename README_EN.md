@@ -102,28 +102,6 @@ Python required.
 └── VegExtract.spec          # PyInstaller config
 ```
 
-## Tests
-
-```powershell
-.\.venv\Scripts\python -m pip install pytest
-.\.venv\Scripts\python -m pytest tests -q
-```
-
-Once pushed to GitHub, `.github/workflows/tests.yml` runs the tests on every
-push automatically.
-
-## Packaging
-
-```powershell
-.\.venv\Scripts\python -m pip install pyinstaller
-.\scripts\build_exe.ps1        # or
-.\.venv\Scripts\python -m PyInstaller --noconfirm --clean VegExtract.spec
-```
-
-The result is the `dist\VegExtract\` folder (onedir, ~290 MB, including the
-GDAL/PROJ runtime). Zip it and upload to the Releases page as a download
-attachment.
-
 ## Troubleshooting
 
 | Symptom | Adjustment |
