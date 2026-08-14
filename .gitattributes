@@ -1,0 +1,8 @@
+# 统一换行符：文本文件入库为 LF，Windows 检出为 CRLF
+* text=auto
+
+# 二进制文件不做换行转换
+*.png binary
+*.ico binary
+*.tif binary
+*.tiff binary

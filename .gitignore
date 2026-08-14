@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# 打包产物
+build/
+dist/
+
+# 编辑器
+.vscode/
+.idea/
+
+# 日志与临时
+*.log
+
+# 测试产物
+real_test/
