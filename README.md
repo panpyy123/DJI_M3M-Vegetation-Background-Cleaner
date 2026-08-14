@@ -91,43 +91,6 @@ VegExtract-github/
 └── VegExtract.spec          # PyInstaller 配置（含体积瘦身过滤）
 ```
 
-## 测试
-
-```powershell
-.\.venv\Scripts\python -m pip install pytest
-.\.venv\Scripts\python -m pytest tests -q
-```
-
-推送到 GitHub 后，`.github/workflows/tests.yml` 会在每次 push 自动运行测试。
-
-## 打包
-
-```powershell
-.\.venv\Scripts\python -m pip install pyinstaller
-.\scripts\build_exe.ps1        # 或
-.\.venv\Scripts\python -m PyInstaller --noconfirm --clean VegExtract.spec
-```
-
-产物为 `dist\VegExtract\` 文件夹（onedir，约 290 MB，含 GDAL/PROJ 运行时）。
-
-## 上传到 GitHub
-
-```powershell
-# 已初始化过仓库后，日常推送只需：
-git push
-
-# 若从零开始（未初始化时）：
-git init
-git add .
-git commit -m "VegExtract: NDVI-Otsu multispectral vegetation extraction"
-git branch -M main
-git remote add origin https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner.git
-git push -u origin main
-```
-
-- 预编译 exe 不纳入仓库（.gitignore 已排除），建议打包后上传到
-  **Releases** 页面作为附件分发；
-- 仓库默认附带 MIT 许可证，署名请编辑 `LICENSE` 第一行。
 
 ## 常见问题
 
@@ -140,15 +103,6 @@ git push -u origin main
 | 内存紧张/影像超大 | 「并行进程数」保持 1 |
 | 冠层整体偏亮时植被过少 | 分割方法切换为「自适应（高冠层保护）」 |
 
-## 已知说明
-
-- 整幅处理大影像（>2GB）需 12GB+ 内存，处理时间以分钟计。
-- PySide6 6.11 的 shibokensupport 签名加载器与 six.moves 冲突问题已在
-  启动时中和该钩子规避。
-- 在受限环境（如沙箱）中多进程不可用时自动退回串行处理并给出提示，
-  结果不受影响。
-- 打包体积：未使用的 Qt 模块、OpenCV 视频 I/O、PIL 现代格式插件已在
-  `VegExtract.spec` 中剔除；numpy 依赖的 OpenBLAS 不可剔除。
 
 ## 许可证
 
