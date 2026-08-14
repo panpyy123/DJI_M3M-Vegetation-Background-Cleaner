@@ -91,26 +91,6 @@ python -m tifclean --help
 └── VegExtract.spec          # PyInstaller 配置
 ```
 
-## 测试
-
-```powershell
-.\.venv\Scripts\python -m pip install pytest
-.\.venv\Scripts\python -m pytest tests -q
-```
-
-推送到 GitHub 后，`.github/workflows/tests.yml` 会在每次 push 自动运行测试。
-
-## 打包
-
-```powershell
-.\.venv\Scripts\python -m pip install pyinstaller
-.\scripts\build_exe.ps1        # 或
-.\.venv\Scripts\python -m PyInstaller --noconfirm --clean VegExtract.spec
-```
-
-产物为 `dist\VegExtract\` 文件夹（onedir，约 290 MB，含 GDAL/PROJ 运行时）。
-可将该文件夹压缩后上传到 Releases 页面作为下载附件。
-
 ## 常见问题
 
 | 现象 | 调整 |
