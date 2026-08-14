@@ -1,6 +1,6 @@
 """核心算法：多光谱 TIF 地面去除（保留光照良好的植被）。
 
-算法与 tif_file.py 完全一致：
+算法流程：
 1. NDVI Otsu 自适应阈值 + 安全余量 → 排除土壤
 2. NIR 下限过滤 → 排除暗色湿土/阴影中的假阳性
 3. 形态学清理 + 连通域碎片去除
@@ -242,9 +242,9 @@ def _adaptive_vegetation_mask(ndvi, nir, valid_mask, ndvi_margin, nir_pct):
     return mask.astype(np.uint8), info
 
 
-def _tif_file111_vegetation_mask(ndvi, nir, valid_mask,
-                                 ndvi_margin, nir_pct):
-    """严格复现 tif_file111.py 的 NDVI Otsu + NIR 下限方法。"""
+def _standard_otsu_vegetation_mask(ndvi, nir, valid_mask,
+                                   ndvi_margin, nir_pct):
+    """标准方法：NDVI Otsu + 固定 NIR 百分位下限。"""
     finite = valid_mask & np.isfinite(ndvi) & np.isfinite(nir)
     if not finite.any():
         raise ValueError("影像没有可用于植被识别的有效 Red/NIR 像素")
@@ -276,7 +276,7 @@ def _tif_file111_vegetation_mask(ndvi, nir, valid_mask,
         "threshold": threshold,
         "high_canopy": False,
         "nir_floor": applied_floor,
-        "method": "tif_file111",
+        "method": "standard",
     }
     return mask.astype(np.uint8), info
 
@@ -383,8 +383,8 @@ def remove_ground(input_path: str,
             ndvi = (nir - red) / denom
         ndvi = np.clip(ndvi, -1, 1)
 
-        if params.use_tif_file111_method:
-            veg_mask, mask_info = _tif_file111_vegetation_mask(
+        if params.use_standard_otsu:
+            veg_mask, mask_info = _standard_otsu_vegetation_mask(
                 ndvi, nir, valid_mask, params.ndvi_margin, params.nir_pct
             )
         else:

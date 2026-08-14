@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from tifclean.params import (METHOD_ADAPTIVE, METHOD_TIF_FILE111,
+from tifclean.params import (METHOD_ADAPTIVE, METHOD_STANDARD_OTSU,
                              ProcessingParams)
 
 
@@ -16,7 +16,7 @@ def test_defaults_match_original_script():
     assert p.ndvi_margin == 0.05
     assert p.nir_pct == 15
     assert p.min_veg_pixels == 50
-    assert p.use_tif_file111_method is True
+    assert p.use_standard_otsu is True
     assert p.enable_band_registration is False
     assert p.max_shift_pixels == 8.0
     assert p.enable_shadow_recovery is False
@@ -53,10 +53,13 @@ def test_invalid_values_rejected(field, value):
 
 def test_method_roundtrip():
     p = ProcessingParams()
-    assert p.method == METHOD_TIF_FILE111
+    assert p.method == METHOD_STANDARD_OTSU
     p.set_method(METHOD_ADAPTIVE)
     assert p.method == METHOD_ADAPTIVE
-    assert p.use_tif_file111_method is False
+    assert p.use_standard_otsu is False
+    # 旧版方法标识仍然兼容
+    p.set_method("tif_file111")
+    assert p.method == METHOD_STANDARD_OTSU
     with pytest.raises(ValueError):
         p.set_method("nope")
 
@@ -64,10 +67,17 @@ def test_method_roundtrip():
 def test_dict_roundtrip():
     p = ProcessingParams(
         ndvi_margin=0.12, nir_pct=8, min_veg_pixels=300,
-        use_tif_file111_method=False, enable_shadow_recovery=True,
+        use_standard_otsu=False, enable_shadow_recovery=True,
     )
     restored = ProcessingParams.from_dict(p.to_dict())
     assert restored == p
+
+
+def test_from_dict_accepts_legacy_method_key():
+    restored = ProcessingParams.from_dict({"use_tif_file111_method": False})
+    assert restored.use_standard_otsu is False
+    restored2 = ProcessingParams.from_dict({"use_tif_file111_method": True})
+    assert restored2.use_standard_otsu is True
 
 
 def test_from_dict_tolerates_unknown_and_bad_types():

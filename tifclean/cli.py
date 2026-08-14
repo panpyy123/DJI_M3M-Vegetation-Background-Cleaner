@@ -1,4 +1,4 @@
-"""命令行入口：兼容原 tif_file.py 的用法，并新增全部开关参数。"""
+"""命令行入口：批量多光谱 TIF 植被提取。"""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,7 @@ import time
 from . import __version__
 from .batch import batch_files_in_dir, run_batch
 from .i18n import set_language
-from .params import (METHOD_ADAPTIVE, METHOD_LABELS, METHOD_TIF_FILE111,
+from .params import (METHOD_ADAPTIVE, METHOD_LABELS, METHOD_STANDARD_OTSU,
                      ProcessingParams)
 from .preview import generate_preview_from_cleaned
 from .privacy import redact
@@ -33,8 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="输出目录；留空则为 <input>/tif_clean"
     )
     parser.add_argument("--method", choices=list(METHOD_LABELS),
-                        default=METHOD_TIF_FILE111,
-                        help="主掩膜方法（默认 tif_file111）")
+                        default=METHOD_STANDARD_OTSU,
+                        help="主掩膜方法（默认 standard）")
     parser.add_argument("--ndvi-margin", type=float, default=0.05,
                         help="Otsu 阈值安全余量，默认 0.05")
     parser.add_argument("--nir-percentile", type=float, default=15,

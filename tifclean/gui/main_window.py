@@ -26,7 +26,7 @@ from ..batch import batch_files_in_dir
 from ..config import AppConfig
 from ..i18n import (LANG_LABELS, SUPPORTED, get_language, method_label,
                     set_language, stage_label, tr)
-from ..params import METHOD_ADAPTIVE, METHOD_TIF_FILE111, ProcessingParams
+from ..params import METHOD_ADAPTIVE, METHOD_STANDARD_OTSU, ProcessingParams
 from ..privacy import redact
 from .icons import app_icon
 from .style import (THEME_AUTO, THEME_DARK, THEME_LABELS, THEME_LIGHT,
@@ -342,7 +342,7 @@ class MainWindow(QMainWindow):
 
         self.label_method = _add_label(0, "tip.method")
         self.method_combo = QComboBox()
-        self.method_combo.addItem("", METHOD_TIF_FILE111)
+        self.method_combo.addItem("", METHOD_STANDARD_OTSU)
         self.method_combo.addItem("", METHOD_ADAPTIVE)
         grid.addWidget(self.method_combo, 0, 1)
 

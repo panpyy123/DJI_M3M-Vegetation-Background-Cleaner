@@ -11,13 +11,16 @@ __all__ = [
     "METHOD_LABELS",
 ]
 
-METHOD_TIF_FILE111 = "tif_file111"
+METHOD_STANDARD_OTSU = "standard"
 METHOD_ADAPTIVE = "adaptive"
 
 METHOD_LABELS = {
-    METHOD_TIF_FILE111: "tif_file111（NDVI Otsu + 固定 NIR 百分位）",
+    METHOD_STANDARD_OTSU: "标准 Otsu（NDVI Otsu + 固定 NIR 百分位）",
     METHOD_ADAPTIVE: "自适应（高冠层保护）",
 }
+
+# 旧版方法标识（历史兼容，新配置不再使用）
+_LEGACY_METHOD_KEYS = {"tif_file111": METHOD_STANDARD_OTSU}
 
 # 数值范围（与 GUI 控件范围保持一致）
 BOUNDS = {
@@ -38,7 +41,7 @@ class ProcessingParams:
     ndvi_margin: float = 0.05          # Otsu 阈值安全余量
     nir_pct: float = 15.0              # NIR 暗尾百分位（0 表示关闭 NIR 下限）
     min_veg_pixels: int = 50           # 最小植被连通域像素数（0 关闭过滤）
-    use_tif_file111_method: bool = True  # 主掩膜是否使用 tif_file111 方法
+    use_standard_otsu: bool = True     # 主掩膜是否使用标准 Otsu 方法
     enable_band_registration: bool = False  # 是否自动配准 Red→NIR
     max_shift_pixels: float = 8.0      # 配准允许的最大波段偏移（像素）
     enable_shadow_recovery: bool = False   # 是否恢复相邻阴影叶片
@@ -83,13 +86,14 @@ class ProcessingParams:
     @property
     def method(self) -> str:
         """主掩膜方法标识（用于 GUI/CLI/预设）。"""
-        return (METHOD_TIF_FILE111 if self.use_tif_file111_method
+        return (METHOD_STANDARD_OTSU if self.use_standard_otsu
                 else METHOD_ADAPTIVE)
 
     def set_method(self, method: str) -> None:
+        method = _LEGACY_METHOD_KEYS.get(method, method)
         if method not in METHOD_LABELS:
             raise ValueError(f"未知掩膜方法: {method!r}")
-        self.use_tif_file111_method = (method == METHOD_TIF_FILE111)
+        self.use_standard_otsu = (method == METHOD_STANDARD_OTSU)
 
     # ------------------------------------------------------------------
     def to_dict(self) -> dict:
@@ -97,7 +101,13 @@ class ProcessingParams:
 
     @classmethod
     def from_dict(cls, data: dict) -> "ProcessingParams":
-        """从字典构造；忽略未知键，类型不匹配时回退默认值。"""
+        """从字典构造；忽略未知键，类型不匹配时回退默认值。
+
+        兼容旧版配置键：use_tif_file111_method → use_standard_otsu。
+        """
+        if "use_standard_otsu" not in data and "use_tif_file111_method" in data:
+            data = dict(data)
+            data["use_standard_otsu"] = data["use_tif_file111_method"]
         known = {f.name: f for f in fields(cls)}
         kwargs = {}
         for key, field in known.items():

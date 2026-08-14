@@ -7,19 +7,17 @@
 
 A vegetation extraction tool for DJI M3M UAV multispectral imagery, based on
 **NDVI Otsu thresholding + an NIR percentile floor** — it removes the soil
-background and keeps only the vegetation. Refactored from the original
-`tif_file.py` script into a production-grade desktop application with a
-graphical interface, batch processing, live progress, logging, previews,
-parameter presets, and a portable Windows exe.
+background and keeps only the vegetation. It provides a graphical interface,
+batch processing, live progress, logging, previews, parameter presets, and
+can be packaged as a portable Windows exe.
 
 ![Screenshot](assets/ui_preview.png)
 
 ## Features
 
 - **Vegetation extraction**: adaptive NDVI Otsu threshold + NIR percentile
-  floor to remove soil and retain vegetation (algorithm identical to the
-  original `tif_file.py`)
-- **Two masking methods**: `tif_file111` (same as the original script) /
+  floor to remove soil and retain vegetation
+- **Two masking methods**: Standard Otsu (NDVI Otsu + fixed NIR percentile) /
   adaptive with high-canopy protection
 - **Advanced options**: Red→NIR band registration, shadow-leaf recovery,
   green-fringe / shadow-artifact removal
@@ -65,8 +63,7 @@ python -m venv .venv --system-site-packages
 
 1. Click "Browse…" and pick the folder containing the source .tif images
 2. Output is saved to `<input folder>\tif_clean` by default
-3. Adjust the parameters as needed (defaults match the original script) and
-   click "Start"
+3. Adjust the parameters as needed and click "Start"
 4. Double-click a file in the list to view its previews
 5. Save frequently used parameter sets as presets
 
@@ -82,15 +79,14 @@ python -m tifclean --help
 
 Run `scripts\build_exe.ps1`; the result is `dist\VegExtract\VegExtract.exe`.
 Copy the whole folder to any 64-bit Windows 10/11 machine and run it — no
-Python required. You can also zip the folder and attach it to a GitHub Release.
+Python required.
 
 ## Directory structure
 
 ```
-VegExtract-github/
 ├── main.py                  # GUI entry point
 ├── tifclean/                # Main package
-│   ├── core/processing.py   # Core algorithm (parameterized port of tif_file.py)
+│   ├── core/processing.py   # Core algorithm (NDVI Otsu + NIR floor)
 │   ├── batch.py             # Multi-process batch + progress/cancel events + serial fallback
 │   ├── preview.py           # Preview / overview image generation
 │   ├── params.py            # Parameter validation & preset (de)serialization
@@ -103,7 +99,7 @@ VegExtract-github/
 ├── assets/                  # Icons and screenshots
 ├── scripts/                 # Build scripts (build_exe.ps1, make_icon.py, ...)
 ├── .github/workflows/       # GitHub Actions CI (runs tests automatically)
-└── VegExtract.spec          # PyInstaller config (includes size-trimming filters)
+└── VegExtract.spec          # PyInstaller config
 ```
 
 ## Tests
@@ -125,27 +121,8 @@ push automatically.
 ```
 
 The result is the `dist\VegExtract\` folder (onedir, ~290 MB, including the
-GDAL/PROJ runtime).
-
-## Pushing to GitHub
-
-```powershell
-# After the repository has been initialized, everyday pushes are just:
-git push
-
-# Starting from scratch (when not initialized yet):
-git init
-git add .
-git commit -m "VegExtract: NDVI-Otsu multispectral vegetation extraction"
-git branch -M main
-git remote add origin https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner.git
-git push -u origin main
-```
-
-- Prebuilt executables are not committed (excluded by `.gitignore`); build
-  them locally and attach to the **Releases** page for distribution.
-- The repository ships with the MIT license; edit the first line of `LICENSE`
-  to change the attribution.
+GDAL/PROJ runtime). Zip it and upload to the Releases page as a download
+attachment.
 
 ## Troubleshooting
 
@@ -162,14 +139,9 @@ git push -u origin main
 
 - Processing a large image (>2 GB) in full requires 12 GB+ of RAM and takes
   minutes.
-- The PySide6 6.11 shibokensupport signature-loader conflict with `six.moves`
-  is avoided by neutralizing that hook at startup.
-- In restricted environments (e.g., sandboxes) where multi-processing is
-  unavailable, processing falls back to serial mode automatically with a
-  notice; results are unaffected.
-- Bundle size: unused Qt modules, OpenCV video I/O and modern PIL format
-  plugins are stripped in `VegExtract.spec`; the OpenBLAS library required by
-  numpy cannot be removed.
+- In restricted environments where multi-processing is unavailable,
+  processing falls back to serial mode automatically with a notice; results
+  are unaffected.
 
 ## License
 

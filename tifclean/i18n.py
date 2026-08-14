@@ -88,9 +88,9 @@ STRINGS: dict[str, dict[str, str]] = {
     "param.min_pixels": {"zh": "最小连通域", "en": "Min. component"},
     "param.workers": {"zh": "并行进程数", "en": "Parallel processes"},
     "unit.pixels": {"zh": " 像素", "en": " px"},
-    "method.tif_file111": {
-        "zh": "tif_file111（NDVI Otsu + 固定 NIR 百分位）",
-        "en": "tif_file111 (NDVI Otsu + fixed NIR percentile)"},
+    "method.standard": {
+        "zh": "标准 Otsu（NDVI Otsu + 固定 NIR 百分位）",
+        "en": "Standard Otsu (NDVI Otsu + fixed NIR percentile)"},
     "method.adaptive": {
         "zh": "自适应（高冠层保护）",
         "en": "Adaptive (high-canopy protection)"},
@@ -213,7 +213,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "<b>快速上手</b><br>"
             "1. 点击「浏览…」选择存放原始 .tif 影像的输入目录<br>"
             "2. 输出默认保存到 &lt;输入目录&gt;\\tif_clean<br>"
-            "3. 按需调整参数（默认参数与原脚本 tif_file.py 一致）<br>"
+            "3. 按需调整参数，点击「开始处理」<br>"
             "4. 点击「开始处理」，进度和日志实时显示<br>"
             "5. 双击文件列表中的文件名可查看 NDVI / 掩膜 / 结果预览图<br><br>"
             "<b>波段约定（M3M 正射镶嵌图）</b><br>"
@@ -231,7 +231,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "<b>Quick Start</b><br>"
             "1. Click \"Browse…\" and pick the folder with source .tif images<br>"
             "2. Output defaults to &lt;input&gt;\\tif_clean<br>"
-            "3. Adjust parameters as needed (defaults match tif_file.py)<br>"
+            "3. Adjust parameters as needed and click \"Start\"<br>"
             "4. Click \"Start\" — progress and logs update live<br>"
             "5. Double-click a file in the list to view NDVI / mask / result "
             "previews<br><br>"
@@ -254,13 +254,12 @@ STRINGS: dict[str, dict[str, str]] = {
     "dlg.about_title": {"zh": "关于", "en": "About"},
     "dlg.about_html": {
         "zh": ("<b>{0}</b><br>版本 {1}<br><br>"
-               "基于 NDVI Otsu + NIR 下限的多光谱地面去除软件，"
-               "算法移植自 tif_file.py。<br>"
+               "基于 NDVI Otsu + NIR 下限的多光谱地面去除软件。<br>"
                "输出位深与输入一致，掩膜写入 TIFF 内部。<br><br>"
                "作者：{2} · MIT 许可证"),
         "en": ("<b>{0}</b><br>Version {1}<br><br>"
                "NDVI-Otsu + NIR-floor based ground removal for multispectral "
-               "imagery, ported from tif_file.py.<br>"
+               "imagery.<br>"
                "Output bit depth matches input; mask embedded inside the TIFF."
                "<br><br>Author: {2} · MIT License"),
     },
@@ -290,9 +289,9 @@ STRINGS: dict[str, dict[str, str]] = {
 
     # ---------------- 悬浮提示 ----------------
     "tip.method": {
-        "zh": "tif_file111：NDVI Otsu + 固定 NIR 百分位（与原脚本一致）；\n"
+        "zh": "标准 Otsu：NDVI Otsu + 固定 NIR 百分位；\n"
               "自适应：冠层整体偏高时自动压低阈值，防止把冠层阴影当土壤。",
-        "en": "tif_file111: NDVI Otsu + fixed NIR percentile (original script);\n"
+        "en": "Standard Otsu: NDVI Otsu + fixed NIR percentile;\n"
               "Adaptive: lowers the threshold when the canopy is overall high, "
               "avoiding canopy shadows being treated as soil."},
     "tip.ndvi_margin": {"zh": "Otsu 阈值的安全余量，越大保留越严格",
@@ -382,8 +381,11 @@ def tr(key: str, *args) -> str:
 
 
 def method_label(method: str) -> str:
-    return tr(f"method.{method}" if method in
-              ("tif_file111", "adaptive") else "param.method")
+    if method in ("standard", "adaptive"):
+        return tr(f"method.{method}")
+    if method == "tif_file111":      # 旧版标识兼容
+        return tr("method.standard")
+    return tr("param.method")
 
 
 def stage_label(stage: str) -> str:
