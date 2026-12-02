@@ -9,10 +9,8 @@ venv/
 # 打包产物
 build/
 dist/
-
-# 编辑器
-.vscode/
-.idea/
+VegExtract-v*/
+VegExtract-v*.zip
 
 # 日志与临时
 *.log

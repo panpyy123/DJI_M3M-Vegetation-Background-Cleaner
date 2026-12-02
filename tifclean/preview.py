@@ -92,10 +92,16 @@ def render_overview_image(
     ndvi_thresh: Optional[float] = None,
     max_panel_dim: int = 720,
     index_name: str = INDEX_NDVI,
+    transparent_background: bool = True,
 ) -> Tuple[Image.Image, Image.Image]:
-    """渲染 (灰度预览 PIL.Image, 三栏概览 PIL.Image)，纯内存、线程安全。"""
+    """渲染 (透明背景预览 PIL.Image, 三栏概览 PIL.Image)，纯内存、线程安全。"""
     view_scaled = _scale_gray(view_data)
-    preview_img = Image.fromarray(view_scaled, mode="L")
+    mask_u8 = (clean.astype(bool)).astype(np.uint8) * 255
+    if transparent_background:
+        rgba = np.stack([view_scaled, view_scaled, view_scaled, mask_u8], axis=-1)
+        preview_img = Image.fromarray(rgba, mode="RGBA")
+    else:
+        preview_img = Image.fromarray(view_scaled, mode="L")
 
     h, w = view_scaled.shape
     scale = min(1.0, float(max_panel_dim) / max(1, h, w))
@@ -103,9 +109,8 @@ def render_overview_image(
     ph = max(64, int(round(h * scale)))
 
     idx_img = _fit_panel(Image.fromarray(_index_to_rgb(index_map), mode="RGB"), pw, ph)
-    mask_u8 = (clean.astype(bool)).astype(np.uint8) * 255
     mask_img = _fit_panel(Image.fromarray(mask_u8, mode="L").convert("RGB"), pw, ph)
-    res_img = _fit_panel(preview_img.convert("RGB"), pw, ph)
+    res_img = _fit_panel(Image.fromarray(view_scaled, mode="L").convert("RGB"), pw, ph)
 
     pad = 16
     title_h = 34
@@ -146,12 +151,14 @@ def save_visuals(
     view_data: np.ndarray,
     ndvi_thresh: Optional[float] = None,
     index_name: str = INDEX_NDVI,
+    transparent_background: bool = True,
 ) -> Tuple[str, str]:
-    """生成并保存灰度预览图和三栏概览图。"""
+    """生成并保存预览图（支持透明背景 RGBA）和三栏概览图。"""
     os.makedirs(output_folder, exist_ok=True)
     preview_img, overview_img = render_overview_image(
         index_map, clean, view_data,
         ndvi_thresh=ndvi_thresh, index_name=index_name,
+        transparent_background=transparent_background,
     )
     preview_path = os.path.join(output_folder, f"{filename}_preview.png")
     overview_path = os.path.join(output_folder, f"{filename}_overview.png")
@@ -172,6 +179,7 @@ def generate_preview_from_cleaned(
     veg_index: str = INDEX_NDVI,
     max_dim: int = 1600,
     ndvi_thresh: Optional[float] = None,
+    transparent_background: bool = True,
 ) -> Tuple[str, str]:
     """降采样读取必要波段并生成预览图与概览图（兼容多/高光谱与 RGB）。"""
     filename = os.path.splitext(os.path.basename(cleaned_path))[0]
@@ -250,4 +258,5 @@ def generate_preview_from_cleaned(
     return save_visuals(
         filename, output_folder, index_map, clean, view_data,
         ndvi_thresh=ndvi_thresh, index_name=veg_index,
+        transparent_background=transparent_background,
     )

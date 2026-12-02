@@ -125,7 +125,8 @@ def test_rgb_3band_drone_with_generic_rgb_sensor(tmp_path):
 
 
 def test_all_builtin_scenarios_valid_and_preserve_sensor():
-    assert len(SCENARIO_ORDER) == 7
+    assert len(SCENARIO_ORDER) == 8
+    assert "strict_clean" in BUILTIN_SCENARIOS
     assert "hyperspectral_x20p" not in BUILTIN_SCENARIOS
     assert "rgb_drone" not in BUILTIN_SCENARIOS
     # 用户已选 X20P，切换“苗期”不应冲掉 X20P 的 164 波段配置
@@ -159,5 +160,51 @@ def test_cli_rgb_sensor_end_to_end(tmp_path):
     out_dir = str(tmp_path / "rgb_out")
     rc = cli_main([str(tmp_path), "-o", out_dir, "--sensor", "generic_rgb"])
     assert rc == 0
-    assert os.path.isfile(os.path.join(out_dir, "mavic_rgb_cleaned.tif"))
+    cleaned = os.path.join(out_dir, "mavic_rgb_cleaned.tif")
+    assert os.path.isfile(cleaned)
     assert os.path.isfile(os.path.join(out_dir, "mavic_rgb_overview.png"))
+    # 3 波段 RGB 开启透明背景应写出 4 波段 RGBA（第 4 波段为 Alpha 透明通道）
+    with rasterio.open(cleaned) as dst:
+        assert dst.count == 4
+        assert dst.colorinterp[3] == rasterio.enums.ColorInterp.alpha
+        alpha = dst.read(4)
+        assert alpha[:, :50].mean() < 30   # 地面透明 (0)
+        assert alpha[:, 50:].mean() > 220  # 植被不透明 (255)
+
+
+def test_transparent_background_sets_nodata_and_rgba_preview(tmp_path):
+    """源影像 nodata=None 时，透明背景模式必须写入显式 nodata 并生成 RGBA 透明预览 PNG。"""
+    from PIL import Image
+    src = str(tmp_path / "no_nodata_ms.tif")
+    h, w = 80, 100
+    profile = {
+        "driver": "GTiff", "height": h, "width": w, "count": 4,
+        "dtype": "uint16", "nodata": None,
+        "transform": rasterio.transform.from_origin(0, h, 1, 1),
+        "crs": "EPSG:32650",
+    }
+    red = np.hstack([np.full((h, 50), 3000, np.uint16), np.full((h, 50), 800, np.uint16)])
+    nir = np.hstack([np.full((h, 50), 1200, np.uint16), np.full((h, 50), 4200, np.uint16)])
+    with rasterio.open(src, "w", **profile) as dst:
+        dst.write(red, 1)
+        dst.write(red, 2)
+        dst.write(red, 3)
+        dst.write(nir, 4)
+
+    params = apply_scenario(ProcessingParams(transparent_background=True), "strict_clean")
+    out_dir = str(tmp_path / "out_tr")
+    out = remove_ground(src, out_dir, params=params)
+    with rasterio.open(out) as dst:
+        assert dst.count == 4
+        assert dst.nodata == 0  # 显式写入 nodata=0，GIS 不再显示实心黑底
+
+    prev, _over = generate_preview_from_cleaned(
+        out, src, out_dir,
+        red_band=params.red_band, nir_band=params.nir_band,
+        veg_index=params.veg_index, transparent_background=True,
+    )
+    with Image.open(prev) as im:
+        assert im.mode == "RGBA"
+        alpha = np.array(im)[:, :, 3]
+        assert alpha[:, :50].mean() < 30
+        assert alpha[:, 50:].mean() > 220

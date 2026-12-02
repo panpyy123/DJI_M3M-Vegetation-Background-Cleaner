@@ -30,17 +30,20 @@ VegExtract turns raw farmland orthomosaics into soil-free GeoTIFFs with embedded
   - **NDRE** (`RedEdge + NIR`) — prevents saturation in **dense closed canopies**
   - **GNDVI** (`Green + NIR`) — robust for **yellowing leaves** or red-soil backgrounds
   - **ExG** (`2G - R - B`, no NIR needed) — works on **standard 3-band RGB drones** (Mavic 3 / Mini / P4R)
-- **7 Photo-Condition Quick Presets** — pick purely by how your photos look without overwriting your selected camera:
+- **8 Photo-Condition Quick Presets** — pick purely by how your photos look without overwriting your selected camera, and process different photos in the same folder with different presets using per-file checkboxes + **Select All** / **Select Unprocessed**:
 
 | Photo Condition | Preset | Strategy |
 |-----------------|--------|----------|
-| Typical sunny farmland | **General Farmland** | `NDVI`, Standard Otsu (`margin=0.05`, `NIR=15%`) |
-| Sparse seedlings / mostly soil | **Seedling / Bare Soil** | `OSAVI`, Standard Otsu (`margin=0.06`, `NIR=18%`) |
-| Closed dense crop canopy | **Dense Closed Canopy** | `NDRE` (fallback `NDVI`), Adaptive high-canopy cap + Shadow recovery |
-| Overcast / strong shadows | **Heavy Shadows** | `NDVI`, Adaptive (`margin=0.02`, `NIR=5%`) + Shadow recovery (`4 px`) |
-| Dark wet soil / irrigated glints | **Dark Wet Soil** | `NDVI`, Strict (`margin=0.07`, `NIR=25%`, `min_px=80`) |
-| Yellowing / late stage / red soil | **Yellowing / Red Soil** | `GNDVI`, Adaptive protection |
+| Typical sunny farmland | **General Farmland** | `NDVI`, Standard Otsu (`margin=0.07`, `NIR=18%`) |
+| Heavy furrow / shadow soil left over | **Deep Soil Removal** | `OSAVI`, Strict (`margin=0.14`, `NIR=32%`, `min_px=150`) + Green Artifact Clean |
+| Sparse seedlings / mostly soil | **Seedling / Bare Soil** | `OSAVI`, Standard Otsu (`margin=0.10`, `NIR=24%`) |
+| Closed dense crop canopy | **Dense Closed Canopy** | `NDRE` (fallback `NDVI`), Adaptive high-canopy cap (`margin=0.06`, `NIR=20%`) |
+| Overcast / strong shadows | **Heavy Shadows** | `NDVI`, Adaptive (`margin=0.03`, `NIR=10%`) + Shadow recovery (`3 px`) |
+| Dark wet soil / irrigated glints | **Dark Wet Soil** | `OSAVI`, Strict (`margin=0.11`, `NIR=30%`, `min_px=120`) |
+| Yellowing / late stage / red soil | **Yellowing / Red Soil** | `GNDVI`, Standard Otsu (`margin=0.06`, `NIR=20%`) |
 | Green/magenta fringes on edges | **Band Misalignment Fix** | `NDVI` + Red→NIR Registration + Green Artifact Removal |
+
+- **Transparent Removed Background** — enabled by default: automatically writes Alpha transparency for RGB/5-band M3M, explicit `NoData` + TIFF internal mask for multi/hyperspectral cubes, and RGBA transparent preview PNGs.
 
 - **14 Built-in Cameras + Excel Paste + ENVI `.hdr`**:
   - Built-in presets: **DJI M3M**, **Cubert ULTRIS X20P (164 bands, 350–1002 nm)**, **DJI P4M**, **MicaSense RedEdge-MX/P / Altum / Dual (10-band)**, **Parrot Sequoia**, **Sentera 6X**, **Headwall Nano (270 bands)**, **Specim FX10 (224 bands)**, **Resonon Pika L (281 bands)**, **Sentinel-2**, **Generic RGB+NIR**, and **Generic RGB (3-band)**.
@@ -70,7 +73,7 @@ If VegExtract helps your research, please consider starring the repository and c
 @software{pan_vegextract_2026,
   author  = {Pan, Yanyu},
   title   = {VegExtract: Multi/Hyperspectral and RGB Vegetation Extraction Tool},
-  version = {1.5.1},
+  version = {1.5.2},
   year    = {2026},
   license = {MIT},
   url     = {https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner}

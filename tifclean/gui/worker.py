@@ -153,6 +153,7 @@ class BatchWorker(QThread):
                     blue_band=self._params.blue_band,
                     veg_index=self._params.veg_index,
                     ndvi_thresh=thresh,
+                    transparent_background=self._params.transparent_background,
                 )
                 self.preview_ready.emit(stem, preview, overview)
                 self.log_message.emit(
@@ -193,6 +194,7 @@ class QuickTrialWorker(QThread):
                 ndvi, clean, view_nir,
                 ndvi_thresh=stats.get("threshold"),
                 index_name=self._params.veg_index,
+                transparent_background=self._params.transparent_background,
             )
             b_prev = io.BytesIO()
             prev_img.save(b_prev, format="PNG")

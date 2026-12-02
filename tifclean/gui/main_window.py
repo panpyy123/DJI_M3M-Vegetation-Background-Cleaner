@@ -81,6 +81,8 @@ class MainWindow(QMainWindow):
         self.worker: BatchWorker | None = None
         self._trial_worker: QuickTrialWorker | None = None
         self._files = []           # [(unique_stem, full_path)]
+        self._total_bytes = 0
+        self._done_stems: set[str] = set()
         self._previews = {}        # stem -> {"preview": path, "overview": path}
         self._trial_pixmaps = {}   # stem -> {"preview": QPixmap, "overview": QPixmap, "stats": dict}
         self._log_entries = []     # [(stamp, level, text)] 保留原始时间戳供换主题重绘
@@ -92,6 +94,7 @@ class MainWindow(QMainWindow):
         self._running = False
         self._updating_sensor = False
         self._updating_scene = False
+        self._updating_checks = False
 
         data = self.config.data
         self._theme_pref = data.get("theme") or THEME_AUTO
@@ -270,10 +273,27 @@ class MainWindow(QMainWindow):
         dir_layout.addWidget(out_row_widget)
         layout.addWidget(self.dirs_group)
 
-        # ---- 文件列表（文件名 / 状态 / 植被占比 / 大小）----
+        # ---- 文件列表（勾选框+文件名 / 状态 / 植被占比 / 大小）----
         self.files_group = QGroupBox()
         files_layout = QVBoxLayout(self.files_group)
         files_layout.setSpacing(6)
+
+        sel_bar = QHBoxLayout()
+        sel_bar.setContentsMargins(0, 0, 0, 0)
+        sel_bar.setSpacing(10)
+        self.select_all_chk = QCheckBox()
+        self.select_all_chk.setChecked(True)
+        self.select_all_chk.clicked.connect(self._on_select_all_clicked)
+        sel_bar.addWidget(self.select_all_chk)
+        self.select_pending_btn = QPushButton()
+        self.select_pending_btn.clicked.connect(self._select_unprocessed_files)
+        sel_bar.addWidget(self.select_pending_btn)
+        sel_bar.addStretch(1)
+        sel_bar_w = QWidget()
+        sel_bar_w.setStyleSheet("background: transparent;")
+        sel_bar_w.setLayout(sel_bar)
+        files_layout.addWidget(sel_bar_w)
+
         self.table = QTableWidget(0, 4)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -289,6 +309,7 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         header.setMinimumSectionSize(60)
+        self.table.itemChanged.connect(self._on_table_item_changed)
         self.table.cellDoubleClicked.connect(
             lambda row, _col: self._show_preview_for_row(row))
         files_layout.addWidget(self.table)
@@ -561,6 +582,10 @@ class MainWindow(QMainWindow):
         # ---- 输出选项 ----
         self.output_group = QGroupBox()
         output_layout = QVBoxLayout(self.output_group)
+        output_layout.setSpacing(6)
+        self.transparent_chk = QCheckBox()
+        self.transparent_chk.setChecked(True)
+        output_layout.addWidget(self.transparent_chk)
         self.visuals_chk = QCheckBox()
         self.visuals_chk.setChecked(True)
         output_layout.addWidget(self.visuals_chk)
@@ -666,6 +691,8 @@ class MainWindow(QMainWindow):
         self.auto_output_chk.setText(tr("dir.auto_output"))
 
         self.files_group.setTitle(tr("group.files"))
+        self.select_all_chk.setText(tr("files.select_all"))
+        self.select_pending_btn.setText(tr("files.select_pending"))
         self.table.setHorizontalHeaderLabels([
             tr("table.name"), tr("table.status"),
             tr("table.veg_pct"), tr("table.size"),
@@ -759,6 +786,8 @@ class MainWindow(QMainWindow):
         self.green_dilation_spin.setSuffix(tr("unit.pixels"))
         self.green_dilation_spin.setToolTip(tr("tip.green_dil"))
 
+        self.transparent_chk.setText(tr("out.transparent"))
+        self.transparent_chk.setToolTip(tr("tip.transparent"))
         self.visuals_chk.setText(tr("out.visuals"))
         self.output_hint.setText(tr("out.hint"))
         self.save_preset_btn.setText(tr("preset.save"))
@@ -997,6 +1026,7 @@ class MainWindow(QMainWindow):
             green_excess_threshold=self.green_threshold_spin.value(),
             green_mask_dilation=self.green_dilation_spin.value(),
             save_visuals=self.visuals_chk.isChecked(),
+            transparent_background=self.transparent_chk.isChecked(),
             sensor_preset=self.sensor_combo.currentData() or SENSOR_CUSTOM,
             red_band=self.red_band_spin.value(),
             nir_band=self.nir_band_spin.value(),
@@ -1041,6 +1071,7 @@ class MainWindow(QMainWindow):
         self.green_threshold_spin.setValue(params.green_excess_threshold)
         self.green_dilation_spin.setValue(params.green_mask_dilation)
         self.visuals_chk.setChecked(params.save_visuals)
+        self.transparent_chk.setChecked(params.transparent_background)
 
     def _reload_preset_combo(self) -> None:
         self.preset_combo.blockSignals(True)
@@ -1086,56 +1117,133 @@ class MainWindow(QMainWindow):
         self._log("info", tr("log.preset_deleted", name))
 
     # ==================================================================
-    # 文件列表
+    # 文件列表（支持单文件勾选 / 全选 / 仅选未处理 / 已处理标注保留）
     # ==================================================================
     def refresh_file_list(self) -> None:
         if self.worker is not None:
             return
-        self.table.setRowCount(0)
-        self._files = []
-        input_dir = self.input_row.text()
-        if not input_dir or not os.path.isdir(input_dir):
-            self.file_count_label.setText(tr("files.input_missing"))
-            self.status_label.setText(tr("status.ready"))
-            return
-        raw_paths = list(batch_files_in_dir(input_dir))
-        self._files = build_unique_stems(raw_paths)
-        total_bytes = 0
-        for stem, path in self._files:
-            try:
-                sz = os.path.getsize(path)
-                total_bytes += sz
-                size_text = human_size(sz)
-            except OSError:
-                size_text = "?"
-            row = self.table.rowCount()
-            self.table.insertRow(row)
+        self._updating_checks = True
+        try:
+            self.table.setRowCount(0)
+            self._files = []
+            self._total_bytes = 0
+            self._done_stems.clear()
+            input_dir = self.input_row.text()
+            if not input_dir or not os.path.isdir(input_dir):
+                self.file_count_label.setText(tr("files.input_missing"))
+                self.status_label.setText(tr("status.ready"))
+                self.select_all_chk.setChecked(False)
+                return
+            raw_paths = list(batch_files_in_dir(input_dir))
+            self._files = build_unique_stems(raw_paths)
+            total_bytes = 0
+            for stem, path in self._files:
+                try:
+                    sz = os.path.getsize(path)
+                    total_bytes += sz
+                    size_text = human_size(sz)
+                except OSError:
+                    size_text = "?"
+                row = self.table.rowCount()
+                self.table.insertRow(row)
 
-            name_item = QTableWidgetItem(stem)
-            name_item.setData(Qt.UserRole, path)
-            self.table.setItem(row, 0, name_item)
+                name_item = QTableWidgetItem(stem)
+                name_item.setData(Qt.UserRole, path)
+                name_item.setFlags(
+                    name_item.flags() | Qt.ItemIsUserCheckable
+                )
+                name_item.setCheckState(Qt.Checked)
+                self.table.setItem(row, 0, name_item)
 
-            status_item = QTableWidgetItem()
-            status_item.setTextAlignment(Qt.AlignCenter)
-            status_item.setData(Qt.UserRole, STATUS_WAIT)
-            status_item.setText(tr("status.wait"))
-            self.table.setItem(row, 1, status_item)
+                status_item = QTableWidgetItem()
+                status_item.setTextAlignment(Qt.AlignCenter)
+                status_item.setData(Qt.UserRole, STATUS_WAIT)
+                status_item.setText(tr("status.wait"))
+                self.table.setItem(row, 1, status_item)
 
-            veg_item = QTableWidgetItem("—")
-            veg_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.table.setItem(row, 2, veg_item)
+                veg_item = QTableWidgetItem("—")
+                veg_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self.table.setItem(row, 2, veg_item)
 
-            size_item = QTableWidgetItem(size_text)
-            size_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.table.setItem(row, 3, size_item)
+                size_item = QTableWidgetItem(size_text)
+                size_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self.table.setItem(row, 3, size_item)
+
+            self._total_bytes = total_bytes
+        finally:
+            self._updating_checks = False
 
         if self._files:
-            self.file_count_label.setText(
-                tr("files.total", len(self._files),
-                   human_size(total_bytes)))
+            self._update_selection_summary()
             self.status_label.setText(tr("files.found", len(self._files)))
         else:
             self.file_count_label.setText(tr("files.empty"))
+            self.select_all_chk.setChecked(False)
+
+    def _checked_rows(self) -> list[int]:
+        rows = []
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.checkState() == Qt.Checked:
+                rows.append(row)
+        return rows
+
+    def _on_select_all_clicked(self, checked: bool) -> None:
+        if self._updating_checks or self._running:
+            return
+        state = Qt.Checked if checked else Qt.Unchecked
+        self._updating_checks = True
+        try:
+            for row in range(self.table.rowCount()):
+                item = self.table.item(row, 0)
+                if item is not None:
+                    item.setCheckState(state)
+        finally:
+            self._updating_checks = False
+        self._update_selection_summary()
+
+    def _select_unprocessed_files(self) -> None:
+        if self._running:
+            return
+        self._updating_checks = True
+        try:
+            for row in range(self.table.rowCount()):
+                name_item = self.table.item(row, 0)
+                status_item = self.table.item(row, 1)
+                if name_item is None:
+                    continue
+                is_done = (status_item is not None
+                           and status_item.data(Qt.UserRole) == STATUS_OK)
+                name_item.setCheckState(
+                    Qt.Unchecked if is_done else Qt.Checked
+                )
+        finally:
+            self._updating_checks = False
+        self._update_selection_summary()
+
+    def _on_table_item_changed(self, item: QTableWidgetItem) -> None:
+        if self._updating_checks or item.column() != 0:
+            return
+        self._update_selection_summary()
+
+    def _update_selection_summary(self) -> None:
+        total = self.table.rowCount()
+        checked = len(self._checked_rows())
+        done = 0
+        for row in range(total):
+            st = self.table.item(row, 1)
+            if st is not None and st.data(Qt.UserRole) == STATUS_OK:
+                done += 1
+        self._updating_checks = True
+        try:
+            self.select_all_chk.setChecked(total > 0 and checked == total)
+        finally:
+            self._updating_checks = False
+        if total > 0:
+            self.file_count_label.setText(tr(
+                "files.summary_selected",
+                total, checked, done, human_size(self._total_bytes),
+            ))
 
     def _render_row_status(self, row: int, key: str,
                            stage: str | None = None) -> None:
@@ -1246,7 +1354,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, tr("dlg.param_error"), str(exc))
             return
 
-        paths = [path for _stem, path in self._files]
+        selected_rows = self._checked_rows()
+        if not selected_rows:
+            QMessageBox.warning(self, tr("dlg.cannot_start"),
+                                tr("dlg.no_checked"))
+            return
+
+        paths = [self._files[r][1] for r in selected_rows if r < len(self._files)]
         # 每次启动实时探测可用内存与核心数，智能拉满并发资源
         hw = detect_hardware()
         tuning = resolve_auto_tuning(num_tasks=len(paths), hw=hw)
@@ -1262,7 +1376,8 @@ class MainWindow(QMainWindow):
         ))
 
         self._set_running(True)
-        for row in range(self.table.rowCount()):
+        # 仅重置本次勾选待处理的行，保留此前已完成文件的「✓ 已处理」标注与植被占比
+        for row in selected_rows:
             self._render_row_status(row, STATUS_WAIT)
             veg_item = self.table.item(row, 2)
             if veg_item is not None:
@@ -1299,6 +1414,8 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(not running)
         self.trial_button.setEnabled(not running)
         self.cancel_button.setEnabled(running)
+        self.select_all_chk.setEnabled(not running)
+        self.select_pending_btn.setEnabled(not running)
         self.scene_combo.setEnabled(not running)
         self.sensor_combo.setEnabled(not running)
         self.red_band_spin.setEnabled(not running)
@@ -1317,6 +1434,7 @@ class MainWindow(QMainWindow):
         self.reg_chk.setEnabled(not running)
         self.shadow_chk.setEnabled(not running)
         self.green_chk.setEnabled(not running)
+        self.transparent_chk.setEnabled(not running)
         self.visuals_chk.setEnabled(not running)
         self.max_shift_spin.setEnabled(not running and self.reg_chk.isChecked())
         self.shadow_spin.setEnabled(not running and self.shadow_chk.isChecked())
@@ -1334,17 +1452,36 @@ class MainWindow(QMainWindow):
         if row is not None:
             self._render_row_status(row, key)
         if key == STATUS_OK and row is not None:
+            self._done_stems.add(stem)
+            # 处理完成后自动取消该行勾选，便于用户直接勾选下一批用不同预设处理
+            name_item = self.table.item(row, 0)
+            if name_item is not None:
+                self._updating_checks = True
+                try:
+                    name_item.setCheckState(Qt.Unchecked)
+                finally:
+                    self._updating_checks = False
             self.table.selectRow(row)
+            self._update_selection_summary()
 
     def _on_file_stats(self, stem: str, stats: dict) -> None:
         row = self._row_for_stem(stem)
         if row is None:
             return
         veg = stats.get("veg_pct")
+        idx_name = (stats.get("veg_index") or "ndvi").upper()
+        thresh = stats.get("ndvi_threshold")
+        tip = (f"{idx_name}>{thresh:.3f} | 植被 {veg:.1f}%"
+               if (veg is not None and thresh is not None) else "")
         if veg is not None:
             item = self.table.item(row, 2)
             if item is not None:
                 item.setText(f"{veg:.1f}%")
+                if tip:
+                    item.setToolTip(tip)
+        st_item = self.table.item(row, 1)
+        if st_item is not None and tip:
+            st_item.setToolTip(tip)
 
     def _on_stage(self, stem: str, stage_key: str, detail: str) -> None:
         label = stage_label(stage_key)

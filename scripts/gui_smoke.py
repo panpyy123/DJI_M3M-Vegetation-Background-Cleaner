@@ -69,17 +69,40 @@ def main() -> int:
     assert window.scene_combo.currentIndex() == orig_scene
     assert window.veg_index_combo.currentIndex() == orig_idx
 
-    # 2b) 场景一键预设切换（不含重复机型项；仅按照片状态调参）
+    # 2b) 场景一键预设切换（不含重复机型项；含强力深度去土；透明背景默认开启）
     assert window.scene_combo.findData("hyperspectral_x20p") == -1
     assert window.scene_combo.findData("rgb_drone") == -1
-    s_idx = window.scene_combo.findData("seedling")
-    assert s_idx > 0
+    assert window.scene_combo.findData("strict_clean") > 0
+    assert window.transparent_chk.isChecked()
+    assert window.collect_params().transparent_background is True
+    s_idx = window.scene_combo.findData("strict_clean")
     window.scene_combo.setCurrentIndex(s_idx)
     assert window.collect_params().veg_index == "osavi"
     rgb_sensor = window.sensor_combo.findData("generic_rgb")
     window.sensor_combo.setCurrentIndex(rgb_sensor)
     rgb_p = window.collect_params()
     assert rgb_p.veg_index == "exg" and rgb_p.sensor_preset == "generic_rgb"
+
+    # 2c) 文件列表勾选 / 全选 / 仅选未处理
+    import tempfile
+    from tests.test_core import make_synthetic_tif
+    with tempfile.TemporaryDirectory() as td:
+        make_synthetic_tif(os.path.join(td, "f1.tif"))
+        make_synthetic_tif(os.path.join(td, "f2.tif"))
+        window.input_row.set_text(td)
+        window.refresh_file_list()
+        assert window.table.rowCount() == 2
+        assert len(window._checked_rows()) == 2
+        window._on_select_all_clicked(False)
+        assert len(window._checked_rows()) == 0
+        window._on_select_all_clicked(True)
+        assert len(window._checked_rows()) == 2
+        # 模拟 f1 完成：应标注已处理并自动取消勾选，保留 f2 待处理
+        window._on_file_status("f1", "ok")
+        assert len(window._checked_rows()) == 1
+        assert window._checked_rows() == [1]
+        window._select_unprocessed_files()
+        assert window._checked_rows() == [1]
 
     # 3) 参数收集/应用往返（性能默认 auto 智能调度）
     p = ProcessingParams(

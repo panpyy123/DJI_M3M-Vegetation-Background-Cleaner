@@ -105,6 +105,7 @@ class ProcessingParams:
     green_excess_threshold: float = 0.02   # 强力清除阈值（越小删得越彻底）
     green_mask_dilation: int = 3       # 绿色异常区域向外扩张像素
     save_visuals: bool = True          # 是否生成 PNG 预览图与概览图
+    transparent_background: bool = True  # 清理后的地面背景设为透明（NoData / Alpha 透明通道）
 
     # 传感器与波段选择（1-based，默认与大疆 M3M 完全一致；0 表示该传感器无此波段）
     sensor_preset: str = "dji_m3m"

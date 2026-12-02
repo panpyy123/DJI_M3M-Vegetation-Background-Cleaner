@@ -21,7 +21,7 @@ from typing import Callable, Dict, Optional, Tuple
 import cv2
 import numpy as np
 import rasterio
-from rasterio.enums import Resampling
+from rasterio.enums import ColorInterp, Resampling
 from rasterio.windows import Window
 
 from ..params import (
@@ -290,30 +290,30 @@ def _adaptive_vegetation_mask(index_map, nir, valid_mask, ndvi_margin,
 
     # 不同指数的典型数值动态范围略有差异：NDRE/ExG 偏低，NDVI/OSAVI/GNDVI 较高
     if index_name in (INDEX_NDRE, INDEX_EXG):
-        hi_q50, hi_q25, floor_min, ceil_max = 0.35, 0.22, 0.02, 0.55
+        hi_q50, hi_q25, hi_q10, floor_min, ceil_max = 0.38, 0.26, 0.16, 0.04, 0.58
     else:
-        hi_q50, hi_q25, floor_min, ceil_max = 0.60, 0.42, 0.08, 0.68
+        hi_q50, hi_q25, hi_q10, floor_min, ceil_max = 0.65, 0.50, 0.30, 0.12, 0.72
 
-    high_canopy = bool(q50 >= hi_q50 and q25 >= hi_q25)
+    # 仅当连 10% 分位也已是较强植被（即整幅几乎无大片裸土）时，才启用高冠层保护压低阈值；
+    # 避免垄沟/行间存在 15%~30% 裸土时把阈值错误压进土壤区间！
+    high_canopy = bool(q50 >= hi_q50 and q25 >= hi_q25 and q10 >= hi_q10)
     if high_canopy:
-        canopy_cap = max(floor_min + 0.12, min(hi_q50, float(q10) + 0.04))
+        canopy_cap = max(hi_q10, min(hi_q50, float(q10) + 0.04))
         threshold = min(raw_threshold, canopy_cap)
     else:
         threshold = min(raw_threshold, ceil_max)
     threshold = float(np.clip(threshold, floor_min, ceil_max))
     mask = finite & (index_map > threshold)
 
+    # 自适应模式下同样严格应用 NIR 暗尾过滤，彻底剔除垄沟暗色阴影土假阳性
     nir_floor = None
     if nir is not None and nir_pct > 0:
-        candidates = nir[mask]
-        if candidates.size >= 100:
-            floor, n25, n50, n75 = np.percentile(
-                candidates, [nir_pct, 25, 50, 75]
-            )
-            iqr = max(float(n75 - n25), 1e-6)
-            if (n50 - floor) > 1.5 * iqr and floor < float(candidates.max()):
+        nir_valid = nir[finite]
+        if nir_valid.size >= 100:
+            floor = float(np.percentile(nir_valid, nir_pct))
+            if floor < float(nir_valid.max()):
                 mask &= nir > floor
-                nir_floor = float(floor)
+                nir_floor = floor
 
     info = {
         "otsu": otsu,
@@ -567,6 +567,16 @@ def _apply_mask_array(band_arr: np.ndarray, mask_bool: np.ndarray,
     return out
 
 
+def _opaque_alpha_value(dtype: np.dtype):
+    if dtype.kind == "f":
+        return dtype.type(1.0)
+    if dtype == np.uint8:
+        return np.uint8(255)
+    if dtype == np.uint16:
+        return np.uint16(65535)
+    return dtype.type(255)
+
+
 def _write_cleaned_streaming(
     src: rasterio.DatasetReader,
     output_path: str,
@@ -576,24 +586,63 @@ def _write_cleaned_streaming(
     tuning,
     check_cancel: Callable[[], None],
 ) -> None:
-    """按性能调度分块/分波段流式写出结果 GeoTIFF（低内存且支持高光谱多线程）。"""
+    """按性能调度分块/分波段流式写出结果 GeoTIFF（支持透明背景 NoData / Alpha 与高光谱多线程）。"""
     height, width = src.height, src.width
     band_count = src.count
     out_dtype = np.dtype(src.dtypes[0])
-    nodata = src.nodata
-    fill_value = out_dtype.type(0 if nodata is None else nodata)
+    transparent = bool(params.transparent_background)
+
+    # 判断源影像是否自带 Alpha 通道（例如 RGBA 或 5 波段 M3M）
+    src_ci = tuple(src.colorinterp) if src.colorinterp else ()
+    alpha_band_1based = None
+    for idx_i, ci in enumerate(src_ci, start=1):
+        if ci == ColorInterp.alpha:
+            alpha_band_1based = idx_i
+            break
+    if (alpha_band_1based is None and band_count == 5
+            and params.sensor_preset == "dji_m3m"):
+        alpha_band_1based = 5
+
+    # 3 波段纯 RGB 开启透明背景时，自动追加第 4 波段 Alpha 通道，确保 Windows/PS/GIS 全兼容透明
+    add_rgb_alpha = bool(transparent and band_count == 3 and alpha_band_1based is None)
+    out_count = band_count + 1 if add_rgb_alpha else band_count
+
+    # 确定输出 NoData 与填充值：
+    # 开启透明背景时若源影像 nodata=None，主动写入显式 nodata（浮点用 NaN，整型用 0），
+    # 彻底避免 GIS/ENVI/Pix4D 把清理掉的地面显示成实心黑色。
+    if add_rgb_alpha:
+        out_nodata = None
+        fill_value = out_dtype.type(0)
+    elif transparent:
+        if src.nodata is not None:
+            out_nodata = src.nodata
+        elif out_dtype.kind == "f":
+            out_nodata = float("nan")
+        else:
+            out_nodata = 0
+        fill_value = (out_dtype.type(np.nan)
+                      if (isinstance(out_nodata, float) and np.isnan(out_nodata))
+                      else out_dtype.type(out_nodata))
+    else:
+        out_nodata = src.nodata
+        fill_value = out_dtype.type(0 if out_nodata is None else out_nodata)
+
+    opaque_alpha = _opaque_alpha_value(out_dtype)
+    zero_alpha = out_dtype.type(0)
 
     out_profile = {
         "driver": "GTiff",
         "height": height,
         "width": width,
-        "count": band_count,
+        "count": out_count,
         "dtype": str(out_dtype),
         "crs": src.crs,
         "transform": src.transform,
-        "nodata": nodata,
+        "nodata": out_nodata,
         "BIGTIFF": "IF_SAFER",
     }
+    if add_rgb_alpha:
+        out_profile["photometric"] = "RGB"
     if tuning.compress and tuning.compress != "none":
         out_profile["compress"] = tuning.compress
         if tuning.compress in ("deflate", "lzw"):
@@ -627,6 +676,16 @@ def _write_cleaned_streaming(
     try:
         with rasterio.Env(**env_opts):
             with rasterio.open(output_path, "w", **out_profile) as dst:
+                if add_rgb_alpha:
+                    dst.colorinterp = (
+                        ColorInterp.red, ColorInterp.green,
+                        ColorInterp.blue, ColorInterp.alpha,
+                    )
+                elif alpha_band_1based is not None and len(src_ci) == out_count:
+                    ci_list = list(src_ci)
+                    ci_list[alpha_band_1based - 1] = ColorInterp.alpha
+                    dst.colorinterp = tuple(ci_list)
+
                 src_descs = src.descriptions or ()
                 for b_idx in range(1, band_count + 1):
                     desc = src_descs[b_idx - 1] if b_idx - 1 < len(src_descs) else None
@@ -638,6 +697,8 @@ def _write_cleaned_streaming(
                     if b_idx in wl_map:
                         dst.update_tags(b_idx, wavelength=f"{wl_map[b_idx]:g}",
                                         wavelength_units="nm")
+                if add_rgb_alpha:
+                    dst.set_band_description(out_count, "Alpha")
 
                 use_pool = tuning.threads > 1 and target_bands > 1
                 pool = ThreadPoolExecutor(max_workers=min(tuning.threads, target_bands)) if use_pool else None
@@ -647,6 +708,7 @@ def _write_cleaned_streaming(
                         rows = min(strip_rows, height - row_off)
                         win = Window(0, row_off, width, rows)
                         mask_win = clean_bool[row_off:row_off + rows, :]
+                        keep_win = mask_win & valid_mask[row_off:row_off + rows, :]
 
                         for b_start in range(1, band_count + 1, target_bands):
                             check_cancel()
@@ -664,18 +726,34 @@ def _write_cleaned_streaming(
                                 out_block = block
                                 out_block[:, ~mask_win] = fill_value
 
+                            # 若本批包含原图 Alpha 波段且开启透明，保留植被原 Alpha、地面置 0（透明）
+                            if transparent and alpha_band_1based is not None and alpha_band_1based in b_list:
+                                a_pos = b_list.index(alpha_band_1based)
+                                orig_a = block[a_pos]
+                                out_block[a_pos] = np.where(
+                                    keep_win,
+                                    np.where(orig_a > 0, orig_a, opaque_alpha),
+                                    zero_alpha,
+                                )
+
                             dst.write(out_block, indexes=b_list, window=win)
+
+                        if add_rgb_alpha:
+                            alpha_arr = np.where(keep_win, opaque_alpha, zero_alpha).astype(out_dtype)
+                            dst.write(alpha_arr, indexes=out_count, window=win)
                 finally:
                     if pool is not None:
                         pool.shutdown(wait=True)
 
-                for row_off in range(0, height, strip_rows):
-                    check_cancel()
-                    rows = min(strip_rows, height - row_off)
-                    win = Window(0, row_off, width, rows)
-                    m_win = (clean_bool[row_off:row_off + rows, :]
-                             & valid_mask[row_off:row_off + rows, :]).astype(np.uint8) * 255
-                    dst.write_mask(m_win, window=win)
+                # 同时写出内部 TIFF mask（非 RGBA 通道时由 GDAL 识别透明掩膜）
+                if not add_rgb_alpha:
+                    for row_off in range(0, height, strip_rows):
+                        check_cancel()
+                        rows = min(strip_rows, height - row_off)
+                        win = Window(0, row_off, width, rows)
+                        m_win = (clean_bool[row_off:row_off + rows, :]
+                                 & valid_mask[row_off:row_off + rows, :]).astype(np.uint8) * 255
+                        dst.write_mask(m_win, window=win)
     except ProcessingCancelled:
         try:
             if os.path.isfile(output_path):

@@ -94,6 +94,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="单任务内部线程数（0 表示按性能档位自动决定）")
     parser.add_argument("--chunk-mb", type=int, default=64,
                         help="自定义模式下流式分块缓存大小（MB，8~512）")
+    parser.add_argument("--no-transparent", action="store_true",
+                        help="关闭地面背景透明输出（默认开启透明背景）")
     parser.add_argument("--no-preview", action="store_true",
                         help="不生成 PNG 预览和概览图")
     return parser
@@ -162,6 +164,7 @@ def main(argv=None) -> int:
         green_excess_threshold=args.green_threshold,
         green_mask_dilation=args.green_dilation,
         save_visuals=not args.no_preview,
+        transparent_background=not args.no_transparent,
         performance_profile=args.profile,
         threads=args.threads,
         chunk_mb=args.chunk_mb,
@@ -265,6 +268,7 @@ def main(argv=None) -> int:
                     rededge_band=params.rededge_band,
                     blue_band=params.blue_band,
                     veg_index=params.veg_index,
+                    transparent_background=params.transparent_background,
                 )
             except Exception as exc:
                 print(f"  [{stem}] preview FAILED: {exc}")

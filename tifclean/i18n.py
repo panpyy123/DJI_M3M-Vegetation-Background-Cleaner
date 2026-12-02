@@ -77,6 +77,11 @@ STRINGS: dict[str, dict[str, str]] = {
                     "en": "Found {0} files to process"},
     "files.total": {"zh": "共 {0} 个文件，合计 {1}",
                     "en": "{0} files, {1} in total"},
+    "files.summary_selected": {
+        "zh": "共 {0} 个文件 · 已勾选 {1} 个 · 已处理 {2} 个（合计 {3}）",
+        "en": "{0} files · {1} selected · {2} done ({3} total)"},
+    "files.select_all": {"zh": "全选", "en": "Select All"},
+    "files.select_pending": {"zh": "仅选未处理", "en": "Select Unprocessed"},
 
     # ---------------- 传感器与波段 ----------------
     "group.sensor": {"zh": "传感器与波段选择（多光谱 / 高光谱）",
@@ -106,6 +111,11 @@ STRINGS: dict[str, dict[str, str]] = {
                       "en": "General Farmland (Sunny · NDVI)"},
     "scene.general.desc": {"zh": "适合大多数晴天多光谱农田影像，平衡精度与速度。",
                            "en": "Default balanced setup for typical sunny multispectral imagery."},
+    "scene.strict_clean": {"zh": "强力深度去土（彻底清除垄沟与阴影裸土）",
+                           "en": "Deep Soil Removal (Aggressive Furrow & Shadow Clean)"},
+    "scene.strict_clean.desc": {
+        "zh": "针对垄沟暗紫土、阴影土残留严重的影像：采用 OSAVI + 严格余量 + 高 NIR 下限 + 绿污染清除。",
+        "en": "For heavy residual furrow/shadow soil: OSAVI + strict margin + high NIR floor + green artifact removal."},
     "scene.seedling": {"zh": "苗期 / 土壤占比大（OSAVI 抗土壤干扰）",
                        "en": "Seedling / Mostly Bare Soil (OSAVI)"},
     "scene.seedling.desc": {"zh": "使用 OSAVI 指数抑制裸土背景干扰，适合出苗期与稀疏幼苗。",
@@ -241,11 +251,13 @@ STRINGS: dict[str, dict[str, str]] = {
     "adv.green": {"zh": "绿色污染清除", "en": "Green artifact removal"},
     "adv.threshold_prefix": {"zh": "阈值 ", "en": "Thr. "},
     "adv.dilation_prefix": {"zh": "扩张 ", "en": "Dil. "},
+    "out.transparent": {"zh": "清理后的地面背景设为透明（NoData / Alpha 透明通道）",
+                        "en": "Make removed ground background transparent (NoData / Alpha)"},
     "out.visuals": {"zh": "生成 PNG 预览图与概览图",
                     "en": "Generate PNG preview & overview"},
     "out.hint": {
-        "zh": "输出：<原名>_cleaned.tif（流式压缩，位深与波段保留，掩膜内嵌）+ vegextract_summary.csv",
-        "en": "Output: <name>_cleaned.tif (streaming compressed, internal mask) + vegextract_summary.csv"},
+        "zh": "输出：<原名>_cleaned.tif（位深与波段保留，地面背景透明）+ vegextract_summary.csv",
+        "en": "Output: <name>_cleaned.tif (transparent ground background) + vegextract_summary.csv"},
 
     # ---------------- 预设 ----------------
     "preset.placeholder": {"zh": "— 选择预设 —", "en": "— Select preset —"},
@@ -268,7 +280,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "status.ready": {"zh": "就绪", "en": "Ready"},
     "status.wait": {"zh": "等待中", "en": "Waiting"},
     "status.running": {"zh": "处理中", "en": "Processing"},
-    "status.ok": {"zh": "✓ 完成", "en": "✓ Done"},
+    "status.ok": {"zh": "✓ 已处理", "en": "✓ Done"},
     "status.fail": {"zh": "✗ 失败", "en": "✗ Failed"},
     "status.cancelled": {"zh": "已取消", "en": "Cancelled"},
     "status.running_stage": {"zh": "处理中 · {0}", "en": "Processing · {0}"},
@@ -339,6 +351,8 @@ STRINGS: dict[str, dict[str, str]] = {
                         "en": "Specify an output folder, or enable auto output."},
     "dlg.no_tifs": {"zh": "输入目录中没有可处理的 .tif 或 ENVI 高光谱文件。",
                     "en": "No processable .tif or ENVI hyperspectral files in the input folder."},
+    "dlg.no_checked": {"zh": "请先在左侧文件列表中勾选至少一个要处理的影像文件。",
+                       "en": "Please check at least one image in the file list to process."},
     "dlg.param_error": {"zh": "参数错误", "en": "Parameter Error"},
     "dlg.done_title": {"zh": "处理完成", "en": "Finished"},
     "dlg.done": {"zh": "全部 {0} 个文件处理完成，耗时 {1}s。",
@@ -483,6 +497,13 @@ STRINGS: dict[str, dict[str, str]] = {
     "tip.green_dil": {"zh": "绿色异常区域向外扩张像素，确保边缘被清除",
                       "en": "Dilate green artifact regions outward to fully "
                             "remove the edges"},
+    "tip.transparent": {
+        "zh": "将清理掉的地面/土壤设为透明：\n"
+              "· RGB 影像自动写入 Alpha 透明通道\n"
+              "· 多光谱/高光谱影像自动设置显式 NoData（浮点用 NaN，整型用 0）与内部掩膜，并在预览 PNG 中使用透明背景",
+        "en": "Make removed ground transparent:\n"
+              "· Adds Alpha channel for RGB images\n"
+              "· Sets explicit NoData + internal TIFF mask for multi/hyperspectral & RGBA transparent preview PNG"},
 }
 
 
