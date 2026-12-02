@@ -1,7 +1,10 @@
 """内置场景化预设：帮助新手按照片实际状态一键选好参数。
 
-除明确指向特定传感器的预设（Cubert X20P、普通 RGB 无人机）外，其余农田状态预设
-均保留用户当前选定的传感器与波段配置，不会意外覆盖用户的设备波段。
+严格与「设备/传感器选择」解耦：
+- 仅按照片拍摄状态调整分割指数、阈值余量、NIR 下限与阴影/彩边修复策略；
+- 始终保留用户已选定的传感器与波段（不会覆盖机型）；
+- 若当前设备为普通 RGB 无人机（无 NIR），自动保持 ExG 指数与 nir_pct=0；
+- 若当前设备无 RedEdge 波段，封行期场景自动温和回退到 NDVI。
 """
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ from .params import (
     INDEX_EXG, INDEX_GNDVI, INDEX_NDRE, INDEX_NDVI, INDEX_OSAVI,
     ProcessingParams,
 )
+from .sensors import get_sensor_preset
 
 __all__ = [
     "ScenarioPreset",
@@ -38,7 +42,6 @@ class ScenarioPreset:
     enable_green_artifact_removal: bool = False
     green_excess_threshold: float = 0.02
     green_mask_dilation: int = 3
-    sensor_override: Optional[str] = None
 
 
 _SCENARIO_LIST: Tuple[ScenarioPreset, ...] = (
@@ -120,28 +123,6 @@ _SCENARIO_LIST: Tuple[ScenarioPreset, ...] = (
         green_excess_threshold=0.03,
         green_mask_dilation=3,
     ),
-    ScenarioPreset(
-        key="hyperspectral_x20p",
-        label_key="scene.hyperspectral_x20p",
-        desc_key="scene.hyperspectral_x20p.desc",
-        veg_index=INDEX_NDVI,
-        use_standard_otsu=False,
-        ndvi_margin=0.04,
-        nir_pct=12.0,
-        min_veg_pixels=40,
-        sensor_override="cubert_x20p",
-    ),
-    ScenarioPreset(
-        key="rgb_drone",
-        label_key="scene.rgb_drone",
-        desc_key="scene.rgb_drone.desc",
-        veg_index=INDEX_EXG,
-        use_standard_otsu=True,
-        ndvi_margin=0.03,
-        nir_pct=0.0,
-        min_veg_pixels=50,
-        sensor_override="generic_rgb",
-    ),
 )
 
 BUILTIN_SCENARIOS: Dict[str, ScenarioPreset] = {s.key: s for s in _SCENARIO_LIST}
@@ -153,7 +134,7 @@ def get_scenario(key: str) -> Optional[ScenarioPreset]:
 
 
 def apply_scenario(base: ProcessingParams, key: str) -> ProcessingParams:
-    """将内置场景预设应用到 base 参数副本上，返回新 ProcessingParams。"""
+    """将内置场景预设应用到 base 参数副本上，始终保留当前机型与波段。"""
     sc = BUILTIN_SCENARIOS.get(key)
     if sc is None:
         raise ValueError(f"未知场景预设: {key!r}")
@@ -162,23 +143,29 @@ def apply_scenario(base: ProcessingParams, key: str) -> ProcessingParams:
     if base.band_wavelengths and not out.band_wavelengths:
         out.band_wavelengths = dict(base.band_wavelengths)
 
-    if sc.sensor_override:
-        out.apply_sensor_preset(sc.sensor_override)
+    sensor = get_sensor_preset(out.sensor_preset)
+    is_rgb_only = (sensor is not None and sensor.category == "rgb")
 
-    # 若场景希望使用 NDRE 但当前传感器没有 RedEdge 波段，则自动温和回退到 NDVI
-    chosen_index = sc.veg_index
-    if chosen_index == INDEX_NDRE and out.rededge_band < 1:
-        chosen_index = INDEX_NDVI
+    if is_rgb_only:
+        # 普通 RGB 相机无 NIR，始终保持 ExG 且不启用 NIR 过滤/红近红外配准
+        out.veg_index = INDEX_EXG
+        out.nir_pct = 0.0
+        out.enable_band_registration = False
+        out.enable_green_artifact_removal = False
+    else:
+        chosen_index = sc.veg_index
+        if chosen_index == INDEX_NDRE and out.rededge_band < 1:
+            chosen_index = INDEX_NDVI
+        out.veg_index = chosen_index
+        out.nir_pct = sc.nir_pct
+        out.enable_band_registration = sc.enable_band_registration
+        out.enable_green_artifact_removal = sc.enable_green_artifact_removal
 
-    out.veg_index = chosen_index
     out.use_standard_otsu = sc.use_standard_otsu
     out.ndvi_margin = sc.ndvi_margin
-    out.nir_pct = sc.nir_pct
     out.min_veg_pixels = sc.min_veg_pixels
-    out.enable_band_registration = sc.enable_band_registration
     out.enable_shadow_recovery = sc.enable_shadow_recovery
     out.shadow_recovery_pixels = sc.shadow_recovery_pixels
-    out.enable_green_artifact_removal = sc.enable_green_artifact_removal
     out.green_excess_threshold = sc.green_excess_threshold
     out.green_mask_dilation = sc.green_mask_dilation
     return out

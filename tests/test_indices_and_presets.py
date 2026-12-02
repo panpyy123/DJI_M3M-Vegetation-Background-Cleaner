@@ -101,12 +101,16 @@ def test_all_five_indices_on_5band_multispectral(tmp_path, veg_index):
     assert os.path.isfile(prev) and os.path.isfile(over)
 
 
-def test_rgb_3band_drone_with_exg_scene(tmp_path):
+def test_rgb_3band_drone_with_generic_rgb_sensor(tmp_path):
     src = _make_3band_rgb(str(tmp_path / "rgb_drone.tif"))
-    params = apply_scenario(ProcessingParams(), "rgb_drone")
+    params = ProcessingParams()
+    params.apply_sensor_preset("generic_rgb")
+    # 即使再切换任意照片状态场景，普通 RGB 机型仍自动保持 ExG 与 nir_pct=0
+    params = apply_scenario(params, "strong_shadow")
     assert params.sensor_preset == "generic_rgb"
     assert params.veg_index == INDEX_EXG
     assert params.nir_pct == 0.0
+    assert params.enable_shadow_recovery is True
 
     stats = {}
     out_dir = str(tmp_path / "out_rgb")
@@ -121,7 +125,9 @@ def test_rgb_3band_drone_with_exg_scene(tmp_path):
 
 
 def test_all_builtin_scenarios_valid_and_preserve_sensor():
-    assert len(SCENARIO_ORDER) >= 9
+    assert len(SCENARIO_ORDER) == 7
+    assert "hyperspectral_x20p" not in BUILTIN_SCENARIOS
+    assert "rgb_drone" not in BUILTIN_SCENARIOS
     # 用户已选 X20P，切换“苗期”不应冲掉 X20P 的 164 波段配置
     x20p = ProcessingParams()
     x20p.apply_sensor_preset("cubert_x20p")
@@ -147,11 +153,11 @@ def test_all_builtin_scenarios_valid_and_preserve_sensor():
         assert key in BUILTIN_SCENARIOS
 
 
-def test_cli_rgb_scene_end_to_end(tmp_path):
+def test_cli_rgb_sensor_end_to_end(tmp_path):
     from tifclean.cli import main as cli_main
     _make_3band_rgb(str(tmp_path / "mavic_rgb.tif"))
     out_dir = str(tmp_path / "rgb_out")
-    rc = cli_main([str(tmp_path), "-o", out_dir, "--scene", "rgb_drone"])
+    rc = cli_main([str(tmp_path), "-o", out_dir, "--sensor", "generic_rgb"])
     assert rc == 0
     assert os.path.isfile(os.path.join(out_dir, "mavic_rgb_cleaned.tif"))
     assert os.path.isfile(os.path.join(out_dir, "mavic_rgb_overview.png"))

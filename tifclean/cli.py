@@ -40,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--scene", choices=list(SCENARIO_ORDER), default=None,
-        help="内置新手场景预设（如 seedling, dense_canopy, strong_shadow, wet_soil, hyperspectral_x20p, rgb_drone）"
+        help="内置照片状态场景预设（如 general, seedling, dense_canopy, strong_shadow, wet_soil, yellowing, green_fringe）"
     )
     parser.add_argument(
         "--index", choices=list(VEG_INDICES), default=None,

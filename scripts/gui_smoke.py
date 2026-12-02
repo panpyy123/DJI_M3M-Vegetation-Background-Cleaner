@@ -69,13 +69,15 @@ def main() -> int:
     assert window.scene_combo.currentIndex() == orig_scene
     assert window.veg_index_combo.currentIndex() == orig_idx
 
-    # 2b) 场景一键预设切换（苗期 OSAVI / 普通 RGB ExG）
+    # 2b) 场景一键预设切换（不含重复机型项；仅按照片状态调参）
+    assert window.scene_combo.findData("hyperspectral_x20p") == -1
+    assert window.scene_combo.findData("rgb_drone") == -1
     s_idx = window.scene_combo.findData("seedling")
     assert s_idx > 0
     window.scene_combo.setCurrentIndex(s_idx)
     assert window.collect_params().veg_index == "osavi"
-    rgb_idx = window.scene_combo.findData("rgb_drone")
-    window.scene_combo.setCurrentIndex(rgb_idx)
+    rgb_sensor = window.sensor_combo.findData("generic_rgb")
+    window.sensor_combo.setCurrentIndex(rgb_sensor)
     rgb_p = window.collect_params()
     assert rgb_p.veg_index == "exg" and rgb_p.sensor_preset == "generic_rgb"
 
