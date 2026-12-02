@@ -70,7 +70,7 @@ If VegExtract helps your research, please consider starring the repository and c
 @software{pan_vegextract_2026,
   author  = {Pan, Yanyu},
   title   = {VegExtract: Multi/Hyperspectral and RGB Vegetation Extraction Tool},
-  version = {1.5.0},
+  version = {1.5.1},
   year    = {2026},
   license = {MIT},
   url     = {https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner}

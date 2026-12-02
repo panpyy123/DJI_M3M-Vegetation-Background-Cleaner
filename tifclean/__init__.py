@@ -6,7 +6,7 @@
 - tifclean.cli              命令行入口（python -m tifclean）
 """
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 APP_NAME = "VegExtract"
 APP_DISPLAY_NAME = "VegExtract · 多光谱/高光谱/RGB 植被提取"
 APP_SUBTITLE = "去土留绿 · 多指数自适应植被分割"
