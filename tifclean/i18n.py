@@ -10,7 +10,7 @@ from __future__ import annotations
 __all__ = [
     "LANG_ZH", "LANG_EN", "SUPPORTED", "LANG_LABELS",
     "default_language", "set_language", "get_language",
-    "tr", "method_label", "stage_label",
+    "tr", "method_label", "stage_label", "perf_label", "index_label",
 ]
 
 LANG_ZH = "zh"
@@ -24,12 +24,12 @@ _current: str | None = None
 
 STRINGS: dict[str, dict[str, str]] = {
     # ---------------- 应用 ----------------
-    "app.title": {"zh": "VegExtract · 多光谱植被提取  v{0}",
-                  "en": "VegExtract · Multispectral Vegetation Extraction  v{0}"},
+    "app.title": {"zh": "VegExtract · 多光谱/高光谱植被提取  v{0}",
+                  "en": "VegExtract · Multi/Hyperspectral Vegetation Extraction  v{0}"},
     "app.brand": {"zh": "VegExtract · 植被提取",
                   "en": "VegExtract · Vegetation Extraction"},
-    "app.subtitle": {"zh": "去土留绿 · NDVI-Otsu 自动分割",
-                     "en": "Soil removal, vegetation kept · NDVI-Otsu segmentation"},
+    "app.subtitle": {"zh": "去土留绿 · 多光谱 / 高光谱 NDVI-Otsu 自动分割",
+                     "en": "Soil removal, vegetation kept · Multi/Hyperspectral NDVI-Otsu"},
 
     # ---------------- 菜单 ----------------
     "menu.file": {"zh": "文件(&F)", "en": "&File"},
@@ -51,8 +51,8 @@ STRINGS: dict[str, dict[str, str]] = {
     # ---------------- 目录 ----------------
     "group.dirs": {"zh": "目录", "en": "Directories"},
     "dir.input": {"zh": "输入目录", "en": "Input folder"},
-    "dir.input_ph": {"zh": "存放原始 .tif 文件的文件夹",
-                     "en": "Folder containing source .tif files"},
+    "dir.input_ph": {"zh": "存放 .tif / ENVI 高光谱影像的文件夹",
+                     "en": "Folder containing .tif or ENVI hyperspectral files"},
     "dir.output": {"zh": "输出目录", "en": "Output folder"},
     "dir.output_ph": {"zh": "默认 <输入目录>\\tif_clean",
                       "en": "Defaults to <input>\\tif_clean"},
@@ -65,17 +65,165 @@ STRINGS: dict[str, dict[str, str]] = {
                     "en": "File List (double-click to preview)"},
     "table.name": {"zh": "文件名", "en": "Name"},
     "table.status": {"zh": "状态", "en": "Status"},
+    "table.veg_pct": {"zh": "植被占比", "en": "Veg %"},
     "table.size": {"zh": "大小", "en": "Size"},
     "files.none_yet": {"zh": "尚未选择输入目录", "en": "No input folder selected yet"},
     "files.input_missing": {
-        "zh": "输入目录不存在，请先选择存放 .tif 文件的文件夹",
-        "en": "Input folder does not exist. Please select a folder with .tif files."},
-    "files.empty": {"zh": "该目录下没有可处理的 .tif 文件",
-                    "en": "No processable .tif files in this folder."},
+        "zh": "输入目录不存在，请先选择存放遥感影像的文件夹",
+        "en": "Input folder does not exist. Please select a folder with imagery."},
+    "files.empty": {"zh": "该目录下没有可处理的 .tif 或 ENVI 高光谱文件",
+                    "en": "No processable .tif or ENVI hyperspectral files here."},
     "files.found": {"zh": "发现 {0} 个待处理文件",
                     "en": "Found {0} files to process"},
     "files.total": {"zh": "共 {0} 个文件，合计 {1}",
                     "en": "{0} files, {1} in total"},
+
+    # ---------------- 传感器与波段 ----------------
+    "group.sensor": {"zh": "传感器与波段选择（多光谱 / 高光谱）",
+                     "en": "Sensor & Band Selector (Multi / Hyperspectral)"},
+    "sensor.preset": {"zh": "设备预设", "en": "Sensor preset"},
+    "sensor.custom": {"zh": "自定义波段 / Excel 粘贴 / .hdr",
+                      "en": "Custom bands / Excel paste / .hdr"},
+    "band.red": {"zh": "Red", "en": "Red"},
+    "band.nir": {"zh": "NIR", "en": "NIR"},
+    "band.green": {"zh": "Green", "en": "Green"},
+    "band.rededge": {"zh": "RedEdge", "en": "RedEdge"},
+    "band.blue": {"zh": "Blue", "en": "Blue"},
+    "band.selector_btn": {"zh": "波段波长表 / Excel 粘贴 / .hdr…",
+                          "en": "Wavelength Table / Excel Paste / .hdr…"},
+    "band.summary": {"zh": "当前波段：{0}  |  {1}  |  {2}（已加载 {3} 个波长）",
+                     "en": "Active: {0}  |  {1}  |  {2} ({3} wavelengths)"},
+    "band.summary_no_wl": {"zh": "当前波段：{0}  |  {1}  |  {2}",
+                           "en": "Active: {0}  |  {1}  |  {2}"},
+
+    # ---------------- 新手场景一键预设 ----------------
+    "group.scene": {"zh": "快速场景预设（按照片状态一键选择）",
+                    "en": "Quick Scenario Presets (Pick by Photo Condition)"},
+    "scene.label": {"zh": "照片场景", "en": "Scenario"},
+    "scene.placeholder": {"zh": "— 选择符合当前照片状态的场景 —",
+                          "en": "— Choose a preset matching your photos —"},
+    "scene.general": {"zh": "通用农田（晴天常规 · NDVI）",
+                      "en": "General Farmland (Sunny · NDVI)"},
+    "scene.general.desc": {"zh": "适合大多数晴天多光谱农田影像，平衡精度与速度。",
+                           "en": "Default balanced setup for typical sunny multispectral imagery."},
+    "scene.seedling": {"zh": "苗期 / 土壤占比大（OSAVI 抗土壤干扰）",
+                       "en": "Seedling / Mostly Bare Soil (OSAVI)"},
+    "scene.seedling.desc": {"zh": "使用 OSAVI 指数抑制裸土背景干扰，适合出苗期与稀疏幼苗。",
+                            "en": "Uses OSAVI to suppress bright/dark soil background on sparse seedlings."},
+    "scene.dense_canopy": {"zh": "封行期 / 高密度茂密冠层（NDRE + 高冠层保护）",
+                           "en": "Dense Closed Canopy (NDRE + High-Canopy Protection)"},
+    "scene.dense_canopy.desc": {"zh": "采用红边 NDRE（无红边自动回退 NDVI）与自适应保护，防止 NDVI 饱和和误删冠层暗部。",
+                                "en": "Uses RedEdge NDRE (falls back to NDVI) + adaptive cap to avoid saturation & shadow loss."},
+    "scene.strong_shadow": {"zh": "强阴影 / 阴天 / 低太阳角（阴影叶片恢复）",
+                            "en": "Heavy Shadows / Overcast (Shadow Recovery)"},
+    "scene.strong_shadow.desc": {"zh": "降低 NIR 暗尾过滤并开启阴影叶片恢复，救回树荫或垄沟阴影中的叶片。",
+                                 "en": "Relaxes NIR floor and expands shadow recovery to preserve shaded leaves."},
+    "scene.wet_soil": {"zh": "暗色湿土 / 灌溉后 / 泥水反光（严格去土）",
+                       "en": "Dark Wet Soil / Irrigated Field (Strict Soil Removal)"},
+    "scene.wet_soil.desc": {"zh": "提高 NIR 下限与安全余量，强力剔除湿土、水洼和反光假阳性。",
+                            "en": "Raises NIR floor and safety margin to filter wet soil & water glints."},
+    "scene.yellowing": {"zh": "轻度黄化 / 成熟后期 / 红土背景（GNDVI）",
+                        "en": "Yellowing / Late Growth / Red Soil (GNDVI)"},
+    "scene.yellowing.desc": {"zh": "采用绿光 GNDVI + 自适应保护，在轻度黄化或红壤场景下更稳健。",
+                             "en": "Uses GNDVI + adaptive protection for yellowing canopies or red-soil backgrounds."},
+    "scene.green_fringe": {"zh": "叶片边缘绿边/紫边（波段错位修复）",
+                           "en": "Green / Magenta Fringes (Band Misalignment Fix)"},
+    "scene.green_fringe.desc": {"zh": "开启 Red→NIR 自动配准与绿色污染清除，消除多光谱拼接错位彩边。",
+                                "en": "Enables Red→NIR registration and green-artifact removal for misaligned bands."},
+    "scene.hyperspectral_x20p": {"zh": "高光谱 Cubert X20P（164 波段一键配置）",
+                                 "en": "Hyperspectral Cubert X20P (164-band One-Click)"},
+    "scene.hyperspectral_x20p.desc": {"zh": "自动切换至 X20P 164 波段波长表（670/802/722 nm）并启用自适应保护。",
+                                      "en": "Loads Cubert X20P 164-band wavelengths (670/802/722 nm) with adaptive protection."},
+    "scene.rgb_drone": {"zh": "普通 RGB 可见光无人机（无需 NIR · ExG）",
+                        "en": "Standard RGB UAV Photo (No NIR · ExG)"},
+    "scene.rgb_drone.desc": {"zh": "专为普通 3 波段 RGB 航拍图设计，采用 ExG 过绿指数去土留绿。",
+                             "en": "For standard 3-band RGB drones using Excess Green (ExG) without NIR."},
+    "log.scene_applied": {"zh": "已应用场景预设「{0}」",
+                          "en": "Applied scenario preset: {0}"},
+
+    # ---------------- 分割植被指数 ----------------
+    "param.veg_index": {"zh": "分割指数", "en": "Veg. Index"},
+    "index.ndvi": {"zh": "NDVI（通用默认 · Red + NIR）",
+                   "en": "NDVI (Default · Red + NIR)"},
+    "index.osavi": {"zh": "OSAVI（苗期抗土壤干扰 · Red + NIR）",
+                    "en": "OSAVI (Soil-Adjusted for Seedlings · Red + NIR)"},
+    "index.ndre": {"zh": "NDRE（茂密冠层防饱和 · RedEdge + NIR）",
+                   "en": "NDRE (Dense Canopy · RedEdge + NIR)"},
+    "index.gndvi": {"zh": "GNDVI（轻度黄化/红土 · Green + NIR）",
+                    "en": "GNDVI (Yellowing / Red Soil · Green + NIR)"},
+    "index.exg": {"zh": "ExG（普通 RGB 可见光 · 无需 NIR）",
+                  "en": "ExG (Standard RGB · No NIR Needed)"},
+    "tip.veg_index": {
+        "zh": "选择用于区分植被与土壤的指数：\n"
+              "· NDVI：经典通用\n"
+              "· OSAVI：苗期/土壤占比大时抑制土壤干扰\n"
+              "· NDRE：利用红边波段，解决高密度冠层 NDVI 饱和\n"
+              "· GNDVI：对轻度黄化与红土背景更稳健\n"
+              "· ExG：支持普通 3 波段 RGB 无人机影像（无需 NIR）",
+        "en": "Vegetation index for soil/canopy separation:\n"
+              "· NDVI: general default\n"
+              "· OSAVI: suppresses soil background in seedling stages\n"
+              "· NDRE: uses RedEdge to avoid NDVI saturation in dense canopies\n"
+              "· GNDVI: robust for yellowing leaves or red soils\n"
+              "· ExG: works on standard 3-band RGB UAV imagery (no NIR)"},
+
+    # ---------------- 波段选择器对话框 ----------------
+    "bs.title": {"zh": "波段选择器与波长表（支持 Excel 粘贴 & ENVI .hdr）",
+                 "en": "Band Selector & Wavelength Table (Excel Paste & ENVI .hdr)"},
+    "bs.hint": {
+        "zh": "提示：可直接从 Excel 复制「波段号 + 波长(nm)」或单列波长，按 Ctrl+V 粘贴到下方表格；也可导入 .hdr 文件或加载设备预设。",
+        "en": "Tip: Copy Band+Wavelength(nm) or a single wavelength column from Excel and press Ctrl+V, or import an ENVI .hdr file."},
+    "bs.preset_label": {"zh": "快速载入设备:", "en": "Load sensor:"},
+    "bs.paste_btn": {"zh": "从剪贴板粘贴 (Excel)", "en": "Paste from Clipboard (Excel)"},
+    "bs.import_hdr": {"zh": "导入 .hdr…", "en": "Import .hdr…"},
+    "bs.detect_file": {"zh": "读取影像元数据", "en": "Read from Raster"},
+    "bs.clear": {"zh": "清空", "en": "Clear"},
+    "bs.col_band": {"zh": "波段 (Band)", "en": "Band"},
+    "bs.col_wl": {"zh": "中心波长 (nm)", "en": "Wavelength (nm)"},
+    "bs.col_role": {"zh": "当前用途", "en": "Assigned Role"},
+    "bs.set_red": {"zh": "设为 Red", "en": "Set Red"},
+    "bs.set_nir": {"zh": "设为 NIR", "en": "Set NIR"},
+    "bs.set_green": {"zh": "设为 Green", "en": "Set Green"},
+    "bs.set_rededge": {"zh": "设为 RedEdge", "en": "Set RedEdge"},
+    "bs.set_blue": {"zh": "设为 Blue", "en": "Set Blue"},
+    "bs.auto_match_group": {"zh": "按目标波长自动匹配最近波段 (nm)",
+                            "en": "Auto-match Nearest Bands by Wavelength (nm)"},
+    "bs.auto_match": {"zh": "一键匹配", "en": "Auto Match"},
+    "bs.count": {"zh": "共 {0} 个波段", "en": "{0} bands"},
+    "bs.paste_dialog_title": {"zh": "粘贴波长表", "en": "Paste Wavelengths"},
+    "bs.paste_dialog_prompt": {
+        "zh": "剪贴板未识别到波长数据。可在此粘贴 Excel 内容（如：1\\t350 或 350,354,358 或 ENVI Wavelength={...}）：",
+        "en": "No wavelengths found in clipboard. Paste Excel rows (e.g. 1\\t350 or 350,354,358 or ENVI Wavelength={...}):"},
+    "bs.paste_empty": {"zh": "未解析到有效的波段/波长数值，请检查格式。",
+                       "en": "Could not parse valid band/wavelength values."},
+    "bs.paste_ok": {"zh": "已成功导入 {0} 个波段波长，并自动推荐 Red/NIR/Green 波段。",
+                    "en": "Imported {0} band wavelengths and auto-matched Red/NIR/Green."},
+    "bs.hdr_filter": {"zh": "ENVI 头文件 (*.hdr);;文本/CSV (*.txt *.csv);;所有文件 (*.*)",
+                      "en": "ENVI Header (*.hdr);;Text/CSV (*.txt *.csv);;All Files (*.*)"},
+    "bs.hdr_fail": {"zh": "未能从该文件中解析出波长信息。",
+                    "en": "No wavelength information found in the selected file."},
+    "bs.detect_no_file": {"zh": "请先在主界面选择包含遥感影像的输入目录。",
+                          "en": "Please select an input folder with imagery first."},
+    "bs.detect_fail": {"zh": "未在影像元数据或同名 .hdr 中找到波长信息（共检测到 {0} 个波段）。",
+                       "en": "No wavelength metadata or sidecar .hdr found ({0} bands detected)."},
+    "bs.apply": {"zh": "应用波段配置", "en": "Apply Bands"},
+    "bs.cancel": {"zh": "取消", "en": "Cancel"},
+
+    # ---------------- 性能与并行 ----------------
+    "group.perf": {"zh": "性能与并行优化", "en": "Performance & Concurrency"},
+    "perf.profile": {"zh": "性能档位", "en": "Performance"},
+    "perf.auto": {"zh": "智能满载", "en": "Auto (Max Throughput)"},
+    "perf.eco": {"zh": "省内存（低配电脑 / 超大高光谱）",
+                 "en": "Eco / Low-RAM (older PCs / huge hyperspectral)"},
+    "perf.balanced": {"zh": "均衡（自动推荐）", "en": "Balanced (recommended)"},
+    "perf.fast": {"zh": "高性能（多进程 + 多线程加速）",
+                  "en": "High Performance (multi-process + multi-thread)"},
+    "perf.custom": {"zh": "自定义", "en": "Custom"},
+    "perf.hw_info": {"zh": "本机硬件：{0} 核 CPU · {1:.1f} GB 内存（可用 {2:.1f} GB）",
+                     "en": "Hardware: {0} CPU cores · {1:.1f} GB RAM ({2:.1f} GB free)"},
+    "perf.threads": {"zh": "单任务线程", "en": "Threads / task"},
+    "perf.chunk_mb": {"zh": "分块缓存", "en": "Chunk buffer"},
+    "perf.threads_auto": {"zh": "自动", "en": "Auto"},
 
     # ---------------- 参数 ----------------
     "group.basic": {"zh": "基本参数", "en": "Basic Parameters"},
@@ -88,6 +236,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "param.min_pixels": {"zh": "最小连通域", "en": "Min. component"},
     "param.workers": {"zh": "并行进程数", "en": "Parallel processes"},
     "unit.pixels": {"zh": " 像素", "en": " px"},
+    "unit.mb": {"zh": " MB", "en": " MB"},
     "method.standard": {
         "zh": "标准 Otsu（NDVI Otsu + 固定 NIR 百分位）",
         "en": "Standard Otsu (NDVI Otsu + fixed NIR percentile)"},
@@ -103,9 +252,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "out.visuals": {"zh": "生成 PNG 预览图与概览图",
                     "en": "Generate PNG preview & overview"},
     "out.hint": {
-        "zh": "输出文件名：<原名>_cleaned.tif（位深与输入一致，掩膜写入 TIFF 内部）",
-        "en": "Output: <name>_cleaned.tif (same bit depth as input; "
-              "mask embedded inside the TIFF)"},
+        "zh": "输出：<原名>_cleaned.tif（流式压缩，位深与波段保留，掩膜内嵌）+ vegextract_summary.csv",
+        "en": "Output: <name>_cleaned.tif (streaming compressed, internal mask) + vegextract_summary.csv"},
 
     # ---------------- 预设 ----------------
     "preset.placeholder": {"zh": "— 选择预设 —", "en": "— Select preset —"},
@@ -120,6 +268,7 @@ STRINGS: dict[str, dict[str, str]] = {
 
     # ---------------- 按钮 ----------------
     "btn.start": {"zh": "▶  开始处理", "en": "▶  Start"},
+    "btn.trial": {"zh": "快速试算", "en": "Quick Trial"},
     "btn.cancel": {"zh": "取消", "en": "Cancel"},
     "btn.open_output": {"zh": "打开输出文件夹", "en": "Open Output Folder"},
 
@@ -138,6 +287,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "zh": "完成：成功 {0}，失败 {1}，取消 {2}，耗时 {3}s",
         "en": "Done: {0} ok, {1} failed, {2} cancelled, {3}s"},
     "status.elapsed": {"zh": "耗时 {0}", "en": "Elapsed {0}"},
+    "status.trial_running": {"zh": "正在降采样试算 {0}…", "en": "Running quick trial on {0}…"},
 
     # ---------------- 处理阶段 ----------------
     "stage.reading": {"zh": "读取影像", "en": "Reading image"},
@@ -146,24 +296,25 @@ STRINGS: dict[str, dict[str, str]] = {
     "stage.morphology": {"zh": "形态学清理", "en": "Morphology cleanup"},
     "stage.components": {"zh": "连通域过滤", "en": "Component filtering"},
     "stage.artifacts": {"zh": "清除绿色污染", "en": "Green artifact removal"},
-    "stage.saving": {"zh": "保存结果", "en": "Saving result"},
+    "stage.saving": {"zh": "流式保存", "en": "Streaming save"},
     "stage.visuals": {"zh": "生成预览", "en": "Generating previews"},
 
     # ---------------- 日志 ----------------
     "log.batch_start": {"zh": "开始批量处理 {0} 个文件 → {1}",
                         "en": "Batch processing {0} files → {1}"},
     "log.params": {
-        "zh": "参数: 方法={0}, NDVI余量={1}, NIR百分位={2}, 最小连通域={3}, "
-              "进程数={4}, 配准={5}, 阴影恢复={6}, 绿污染清除={7}",
-        "en": "Params: method={0}, NDVI margin={1}, NIR percentile={2}, "
-              "min component={3}, workers={4}, registration={5}, "
-              "shadow recovery={6}, green removal={7}"},
+        "zh": "参数: 传感器={0}(R={1}/N={2}/G={3}), 方法={4}, NDVI余量={5}, "
+              "NIR百分位={6}, 最小连通域={7}, 性能={8}(进程={9}/线程={10})",
+        "en": "Params: sensor={0}(R={1}/N={2}/G={3}), method={4}, NDVI margin={5}, "
+              "NIR pct={6}, min comp={7}, perf={8}(workers={9}/threads={10})"},
     "log.batch_end": {
         "zh": "批量处理结束：成功 {0}，失败 {1}，取消 {2}，耗时 {3}s",
         "en": "Batch finished: {0} ok, {1} failed, {2} cancelled, {3}s"},
+    "log.summary_csv": {"zh": "已导出统计汇总表: {0}",
+                        "en": "Exported summary table: {0}"},
     "log.cancelling": {
-        "zh": "正在取消…（当前文件会在阶段边界停止）",
-        "en": "Cancelling… (current file stops at the next stage)"},
+        "zh": "正在取消…（当前文件会在阶段/分块边界停止）",
+        "en": "Cancelling… (current file stops at the next stage/chunk)"},
     "log.file_done": {"zh": "完成", "en": "done"},
     "log.file_failed": {"zh": "失败", "en": "failed"},
     "log.file_cancelled": {"zh": "已取消", "en": "cancelled"},
@@ -171,13 +322,22 @@ STRINGS: dict[str, dict[str, str]] = {
     "log.file_preview_fail": {"zh": "预览图生成失败", "en": "preview generation failed"},
     "log.batch_error": {"zh": "批量处理意外终止", "en": "Batch processing aborted"},
     "log.input_switched": {"zh": "已切换输入目录: {0}", "en": "Input folder switched: {0}"},
+    "log.hdr_loaded": {"zh": "已加载 .hdr 波长表（{0} 波段），自动匹配 R=B{1}, N=B{2}, G=B{3}",
+                       "en": "Loaded .hdr ({0} bands), matched R=B{1}, N=B{2}, G=B{3}"},
     "log.lang_changed": {"zh": "界面语言已切换为 {0}",
                          "en": "Interface language switched to {0}"},
     "log.theme_changed": {"zh": "主题已切换为 {0}", "en": "Theme switched to {0}"},
+    "log.preset_loaded": {"zh": "已载入预设: {0}", "en": "Loaded preset: {0}"},
+    "log.preset_saved": {"zh": "已保存预设: {0}", "en": "Saved preset: {0}"},
+    "log.preset_deleted": {"zh": "已删除预设: {0}", "en": "Deleted preset: {0}"},
     "log.pool_fallback": {
-        "zh": "进程池不可用（{0}），已降级为串行处理，进度仍会实时更新。",
-        "en": "Process pool unavailable ({0}); switched to serial processing, "
-              "progress still updates live."},
+        "zh": "进程池不可用（{0}），已降级续跑剩余文件，进度仍会实时更新。",
+        "en": "Process pool unavailable ({0}); falling back to serial for remaining files."},
+    "log.trial_done": {
+        "zh": "[{0}] 快速试算完成：植被={1:.1f}% | NDVI阈值={2:.3f} (缩放={3:.2f})",
+        "en": "[{0}] Quick trial done: veg={1:.1f}% | NDVI>{2:.3f} (scale={3:.2f})"},
+    "log.trial_fail": {"zh": "[{0}] 快速试算失败: {1}",
+                       "en": "[{0}] Quick trial failed: {1}"},
 
     # ---------------- 对话框 ----------------
     "dlg.cannot_start": {"zh": "无法开始", "en": "Cannot Start"},
@@ -185,8 +345,8 @@ STRINGS: dict[str, dict[str, str]] = {
                        "en": "Please select a valid input folder first."},
     "dlg.need_output": {"zh": "请指定输出目录，或勾选自动输出。",
                         "en": "Specify an output folder, or enable auto output."},
-    "dlg.no_tifs": {"zh": "输入目录中没有可处理的 .tif 文件。",
-                    "en": "No processable .tif files in the input folder."},
+    "dlg.no_tifs": {"zh": "输入目录中没有可处理的 .tif 或 ENVI 高光谱文件。",
+                    "en": "No processable .tif or ENVI hyperspectral files in the input folder."},
     "dlg.param_error": {"zh": "参数错误", "en": "Parameter Error"},
     "dlg.done_title": {"zh": "处理完成", "en": "Finished"},
     "dlg.done": {"zh": "全部 {0} 个文件处理完成，耗时 {1}s。",
@@ -211,57 +371,39 @@ STRINGS: dict[str, dict[str, str]] = {
     "dlg.help_html": {
         "zh": (
             "<b>快速上手</b><br>"
-            "1. 点击「浏览…」选择存放原始 .tif 影像的输入目录<br>"
-            "2. 输出默认保存到 &lt;输入目录&gt;\\tif_clean<br>"
-            "3. 按需调整参数，点击「开始处理」<br>"
-            "4. 点击「开始处理」，进度和日志实时显示<br>"
-            "5. 双击文件列表中的文件名可查看 NDVI / 掩膜 / 结果预览图<br><br>"
-            "<b>波段约定（M3M 正射镶嵌图）</b><br>"
-            "Band 1: Green | Band 2: Red | Band 3: RedEdge | "
-            "Band 4: NIR | Band 5: Alpha<br><br>"
-            "<b>常见问题</b><br>"
-            "· 植被提取过多/过少 → 调整「NDVI 余量」或「NIR 百分位」<br>"
-            "· 叶片边缘有绿色/紫色彩边 → 勾选「波段配准」与「绿色污染清除」<br>"
-            "· 冠层阴影被误删 → 勾选「阴影叶片恢复」（2~5 像素）<br>"
-            "· 大量小碎片 → 增大「最小连通域」<br><br>"
+            "1. 点击「浏览…」选择存放 .tif 或 ENVI 高光谱影像的输入目录<br>"
+            "2. 在「传感器与波段选择」中选择对应设备（如 DJI M3M、Cubert X20P 164波段、MicaSense 等），"
+            "或点击「波段波长表」直接从 Excel 粘贴波长 / 导入 .hdr<br>"
+            "3. 在「性能与并行优化」中按电脑配置选择档位（低配选「省内存」，高配选「高性能」）<br>"
+            "4. 可先点击「⚡ 快速试算」1 秒预览调参，满意后点击「▶ 开始处理」<br><br>"
+            "<b>高光谱支持</b><br>"
+            "· 支持多波段 GeoTIFF 与带 .hdr 的 ENVI 格式（.bsq/.bil/.bip/.img/.dat）<br>"
+            "· 按需读取 Red/NIR 波段并流式分块写出，低内存电脑也能处理 164~300 波段高光谱<br><br>"
             "<b>隐私说明</b><br>"
-            "本软件不联网、不上传任何数据；日志与界面中的本机路径"
-            "已自动脱敏显示（以 ~ 代替用户目录）。"),
+            "本软件不联网、不上传任何数据；日志与界面中的本机路径已自动脱敏显示。"),
         "en": (
             "<b>Quick Start</b><br>"
-            "1. Click \"Browse…\" and pick the folder with source .tif images<br>"
-            "2. Output defaults to &lt;input&gt;\\tif_clean<br>"
-            "3. Adjust parameters as needed and click \"Start\"<br>"
-            "4. Click \"Start\" — progress and logs update live<br>"
-            "5. Double-click a file in the list to view NDVI / mask / result "
-            "previews<br><br>"
-            "<b>Band layout (M3M orthomosaic)</b><br>"
-            "Band 1: Green | Band 2: Red | Band 3: RedEdge | "
-            "Band 4: NIR | Band 5: Alpha<br><br>"
-            "<b>Troubleshooting</b><br>"
-            "· Too much / too little vegetation → adjust \"NDVI margin\" "
-            "or \"NIR percentile\"<br>"
-            "· Green/magenta fringes on leaves → enable \"Band registration\" "
-            "and \"Green artifact removal\"<br>"
-            "· Canopy shadows wrongly removed → enable \"Shadow leaf recovery\" "
-            "(2–5 px)<br>"
-            "· Many tiny fragments → raise \"Min. component\"<br><br>"
+            "1. Click \"Browse…\" and select the folder with .tif or ENVI hyperspectral imagery<br>"
+            "2. Choose a sensor preset (DJI M3M, Cubert X20P 164-band, MicaSense, etc.), "
+            "or open \"Wavelength Table\" to paste from Excel or import an ENVI .hdr file<br>"
+            "3. Pick a Performance profile (Eco for low-RAM PCs, High Performance for workstations)<br>"
+            "4. Click \"⚡ Quick Trial\" to preview in ~1s, then click \"▶ Start\" for full batch<br><br>"
+            "<b>Hyperspectral Support</b><br>"
+            "· Supports multi-band GeoTIFF and ENVI (.bsq/.bil/.bip/.img/.dat with .hdr)<br>"
+            "· On-demand band reading + streaming chunked write keeps memory low even for 164–300 bands<br><br>"
             "<b>Privacy</b><br>"
-            "This software never connects to the network or uploads data; "
-            "local paths shown in the UI and logs are automatically redacted "
-            "(user folder displayed as ~)."),
+            "100% offline. Local paths in UI and logs are automatically redacted."),
     },
     "dlg.about_title": {"zh": "关于", "en": "About"},
     "dlg.about_html": {
         "zh": ("<b>{0}</b><br>版本 {1}<br><br>"
-               "基于 NDVI Otsu + NIR 下限的多光谱地面去除软件。<br>"
-               "输出位深与输入一致，掩膜写入 TIFF 内部。<br><br>"
+               "基于 NDVI Otsu + NIR 下限的多光谱/高光谱地面去除软件。<br>"
+               "支持主流无人机多光谱与高光谱设备预设、Excel 波长粘贴、流式低内存与多线程加速。<br><br>"
                "作者：{2} · MIT 许可证"),
         "en": ("<b>{0}</b><br>Version {1}<br><br>"
-               "NDVI-Otsu + NIR-floor based ground removal for multispectral "
-               "imagery.<br>"
-               "Output bit depth matches input; mask embedded inside the TIFF."
-               "<br><br>Author: {2} · MIT License"),
+               "NDVI-Otsu + NIR-floor vegetation extraction for multispectral and hyperspectral imagery.<br>"
+               "Supports sensor presets, Excel wavelength paste, ENVI .hdr, streaming low-RAM & multi-threading.<br><br>"
+               "Author: {2} · MIT License"),
     },
     "common.yes": {"zh": "是", "en": "Yes"},
     "common.no": {"zh": "否", "en": "No"},
@@ -276,18 +418,42 @@ STRINGS: dict[str, dict[str, str]] = {
                          "en": "Overview (NDVI / Mask / Result)"},
     "preview.gray": {"zh": "灰度预览（结果 NIR）",
                      "en": "Grayscale preview (Result NIR)"},
-    "preview.hint": {"zh": "双击左侧文件列表查看预览图",
-                     "en": "Double-click a file on the left to view previews"},
-    "preview.not_ready": {"zh": "{0} — 暂无预览图（处理完成后生成）",
-                          "en": "{0} — no preview yet (generated after processing)"},
+    "preview.hint": {"zh": "双击左侧文件列表查看预览图，或点击「快速试算」实时调参",
+                     "en": "Double-click a file on the left, or click \"Quick Trial\""},
+    "preview.not_ready": {"zh": "{0} — 暂无预览图（可点击「快速试算」或处理后查看）",
+                          "en": "{0} — no preview yet (run Quick Trial or process first)"},
     "preview.not_ready_hint": {
-        "zh": "处理完成后自动生成预览图\n双击文件列表行也可手动刷新",
-        "en": "Previews are generated after processing.\n"
-              "Double-click a row to refresh manually."},
+        "zh": "尚未生成预览图\n点击「快速试算」可快速试算当前参数效果",
+        "en": "Preview not generated yet.\nClick \"Quick Trial\" to preview current parameters."},
+    "preview.trial_title": {"zh": "{0} — 快速试算（植被 {1:.1f}% · NDVI>{2:.3f}）",
+                            "en": "{0} — Quick Trial (Veg {1:.1f}% · NDVI>{2:.3f})"},
     "preview.load_failed": {"zh": "预览图读取失败:", "en": "Failed to load preview:"},
     "preview.read_failed": {"zh": "读取失败", "en": "Load failed"},
 
     # ---------------- 悬浮提示 ----------------
+    "tip.sensor": {
+        "zh": "选择常用多光谱/高光谱设备波段预设（含 Cubert X20P 164 波段、大疆 M3M/P4M、MicaSense 等），\n"
+              "也可自定义波段或打开波长表从 Excel 粘贴 / 导入 .hdr。",
+        "en": "Choose a built-in multispectral/hyperspectral sensor preset (Cubert X20P, DJI M3M/P4M, MicaSense, etc.) or customize bands."},
+    "tip.red_band": {"zh": "用于计算 NDVI 的红光波段编号（1-based，通常约 650~675 nm）",
+                     "en": "1-based Red band index for NDVI (typically ~650–675 nm)"},
+    "tip.nir_band": {"zh": "用于计算 NDVI 和暗尾过滤的近红外波段编号（1-based，通常约 790~860 nm）",
+                     "en": "1-based NIR band index for NDVI & dark-tail filtering (~790–860 nm)"},
+    "tip.green_band": {"zh": "绿色污染清除使用的绿光波段编号（1-based，通常约 550~560 nm）",
+                       "en": "1-based Green band index for green artifact removal (~550–560 nm)"},
+    "tip.perf_profile": {
+        "zh": "按电脑配置自动调优并发与内存策略：\n"
+              "· 省内存：单进程低线程小分块，适合低配电脑或超大高光谱\n"
+              "· 均衡：自动匹配安全并行数与适度多线程\n"
+              "· 高性能：拉满多进程 + OpenCV/GDAL 多线程流水线",
+        "en": "Auto-tune concurrency & memory strategy for your hardware:\n"
+              "· Eco: serial, low threads, small chunks for low-RAM PCs / huge hyperspectral\n"
+              "· Balanced: safe auto workers & threads\n"
+              "· High Performance: multi-process + multi-thread OpenCV/GDAL pipeline"},
+    "tip.threads": {"zh": "单个文件内部 OpenCV/GDAL/高光谱分块并发线程数（0=自动）",
+                    "en": "Per-task threads for OpenCV, GDAL compression, and chunked write (0=auto)"},
+    "tip.chunk_mb": {"zh": "流式写出时每块的目标内存上限（MB）；内存紧张时调小",
+                     "en": "Target memory budget per write chunk (MB); lower for tight RAM"},
     "tip.method": {
         "zh": "标准 Otsu：NDVI Otsu + 固定 NIR 百分位；\n"
               "自适应：冠层整体偏高时自动压低阈值，防止把冠层阴影当土壤。",
@@ -302,9 +468,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "tip.min_pixels": {"zh": "小于该像素数的植被碎片将被删除；0 关闭",
                        "en": "Fragments smaller than this many pixels are removed; "
                              "0 disables filtering"},
-    "tip.workers": {"zh": "并行处理的进程数；大影像内存紧张时保持 1",
-                    "en": "Number of parallel processes; keep 1 when memory is "
-                          "tight on large images"},
+    "tip.workers": {"zh": "并行处理的进程数；低配电脑或大影像建议选「省内存」或保持 1",
+                    "en": "Number of parallel processes; keep 1 or use Eco mode when memory is tight"},
     "tip.registration": {"zh": "计算 NDVI 前自动配准 Red 与 NIR，减轻绿色/紫色彩边",
                          "en": "Auto-register Red to NIR before NDVI, reducing "
                                "green/magenta fringes"},
@@ -333,7 +498,6 @@ def default_language() -> str:
     """按系统区域默认：中文系统 → zh，否则 en。"""
     try:
         import ctypes
-        # GetUserDefaultUILanguage 的主语言 ID：0x04 为中文
         lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
         if lang_id and (lang_id & 0x3FF) == 0x04:
             return LANG_ZH
@@ -383,7 +547,7 @@ def tr(key: str, *args) -> str:
 def method_label(method: str) -> str:
     if method in ("standard", "adaptive"):
         return tr(f"method.{method}")
-    if method == "tif_file111":      # 旧版标识兼容
+    if method == "tif_file111":
         return tr("method.standard")
     return tr("param.method")
 
@@ -393,3 +557,15 @@ def stage_label(stage: str) -> str:
         "reading", "registration", "masking", "morphology", "components",
         "artifacts", "saving", "visuals",
     ) else "status.running")
+
+
+def perf_label(profile: str) -> str:
+    return tr(f"perf.{profile}" if profile in (
+        "auto", "eco", "balanced", "fast", "custom"
+    ) else "perf.auto")
+
+
+def index_label(index_key: str) -> str:
+    return tr(f"index.{index_key}" if index_key in (
+        "ndvi", "osavi", "ndre", "gndvi", "exg"
+    ) else "index.ndvi")

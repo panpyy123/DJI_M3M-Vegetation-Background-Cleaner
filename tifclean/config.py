@@ -77,6 +77,7 @@ DEFAULT_CONFIG = {
     "auto_output": True,
     "language": "",
     "theme": "",
+    "workers": 1,
     "params": {},
     "presets": {},
     "geometry": "",

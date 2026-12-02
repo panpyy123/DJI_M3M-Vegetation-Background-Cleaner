@@ -1,0 +1,113 @@
+name: Build & Release Windows Portable
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.5.0). Leave empty to only upload workflow artifact."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-win64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up clean Python 3.12 (no Conda MKL bloat)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install runtime, build & test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+
+      - name: Run unit tests & GUI smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pytest tests -q
+          python scripts/gui_smoke.py
+
+      - name: Generate icons & build slim portable exe (~85 MB zipped)
+        run: |
+          python scripts/make_icon.py
+          python -m PyInstaller --noconfirm --clean VegExtract.spec
+
+      - name: Verify built VegExtract.exe (--smoke & --selftest-batch)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:QT_QPA_PLATFORM = "offscreen"
+
+          $p1 = Start-Process -FilePath "dist\VegExtract\VegExtract.exe" -ArgumentList "--smoke" -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw "EXE --smoke failed with exit code $($p1.ExitCode)" }
+
+          $tmpIn = Join-Path $env:RUNNER_TEMP "selftest_in"
+          $tmpOut = Join-Path $env:RUNNER_TEMP "selftest_out"
+          New-Item -ItemType Directory -Force $tmpIn | Out-Null
+          python -c "from tests.test_core import make_synthetic_tif; make_synthetic_tif(r'$tmpIn\demo1.tif'); make_synthetic_tif(r'$tmpIn\demo2.tif')"
+
+          $p2 = Start-Process -FilePath "dist\VegExtract\VegExtract.exe" -ArgumentList "--selftest-batch", $tmpIn, $tmpOut -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "EXE --selftest-batch failed with exit code $($p2.ExitCode)" }
+
+          foreach ($expected in @("demo1_cleaned.tif", "demo2_cleaned.tif", "demo1_overview.png", "vegextract_summary.csv")) {
+            if (-not (Test-Path (Join-Path $tmpOut $expected))) {
+              throw "Missing expected output: $expected"
+            }
+          }
+          Write-Host "EXE self-tests passed!"
+
+      - name: Package portable ZIP & SHA256 checksum
+        id: pkg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = if ("${{ github.ref_type }}" -eq "tag") {
+            "${{ github.ref_name }}"
+          } elseif ("${{ inputs.tag }}") {
+            "${{ inputs.tag }}"
+          } else {
+            "v" + (python -c "import tifclean; print(tifclean.__version__)")
+          }
+          $zipName = "VegExtract-$ver-win64.zip"
+          Compress-Archive -Path "dist\VegExtract" -DestinationPath $zipName -CompressionLevel Optimal
+          $hash = (Get-FileHash $zipName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Out-File -Encoding ascii "SHA256SUMS.txt"
+          $sizeMB = [math]::Round((Get-Item $zipName).Length / 1MB, 1)
+          Write-Host "Packaged $zipName ($sizeMB MB) SHA256=$hash"
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "size_mb=$sizeMB" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VegExtract-win64-${{ steps.pkg.outputs.version }}
+          path: |
+            ${{ steps.pkg.outputs.zip_name }}
+            SHA256SUMS.txt
+
+      - name: Publish GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ### Portable Windows x64 Build (`${{ steps.pkg.outputs.size_mb }} MB`)
+            Download `${{ steps.pkg.outputs.zip_name }}`, extract anywhere on Windows 10/11 (64-bit), and double-click `VegExtract.exe` — no Python installation required.
+
+            Verified automatically via unit tests, GUI smoke test, `--smoke`, and `--selftest-batch`.
+          files: |
+            ${{ steps.pkg.outputs.zip_name }}
+            SHA256SUMS.txt

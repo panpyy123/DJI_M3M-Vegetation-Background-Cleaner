@@ -1,112 +1,132 @@
-# VegExtract · 多光谱 TIF 植被提取软件
+# VegExtract · Multi/Hyperspectral & RGB Vegetation Extraction
 
-[中文](README.md) | [English](README_EN.md)
+**English** | [简体中文](README_ZH.md)
 
-[![Tests](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions/workflows/tests.yml/badge.svg)](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Tests](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions/workflows/tests.yml/badge.svg)](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/panpyy123/DJI_M3M-Vegetation-Background-Cleaner?display_name=tag)](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/releases)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3b556e.svg)](LICENSE)
 
-一款基于 **NDVI Otsu 阈值 + NIR 百分位下限** 的 DJI M3M 无人机多光谱影像
-植被提取软件（去土留绿）。提供图形界面、批量处理、实时进度、日志、预览图
-查看、参数预设，并可打包为免安装的 Windows exe。
+> **Remove soil background and extract clean vegetation canopies from UAV multispectral, hyperspectral (164–300+ bands), and standard RGB imagery — offline, fast, and beginner-friendly.**
 
-![界面截图](assets/ui_preview.png)
+VegExtract turns raw agricultural / remote-sensing orthomosaics into soil-free GeoTIFFs with embedded TIFF internal masks, downsampled diagnostic previews, and per-file coverage summary tables (`vegextract_summary.csv`). Available as a formal **desktop GUI**, **CLI**, and **portable Windows `.exe`** (~85 MB zipped via automated GitHub Releases).
 
-## 功能
+![VegExtract UI Preview](assets/ui_preview.png)
 
-- **植被提取**：NDVI Otsu 自适应阈值 + NIR 百分位下限，去除土壤、保留植被
-- **两种主掩膜方法**：标准 Otsu（NDVI Otsu + 固定 NIR 百分位）/
-  自适应高冠层保护
-- **高级选项**：Red→NIR 波段配准、阴影叶片恢复、绿色彩边/阴影污染清除
-- **批量处理**：多进程并行（1~32 进程）、逐文件阶段进度、随时取消
-- **输出**：`<原名>_cleaned.tif`（位深与输入一致，掩膜写入 TIFF 内部）
-  + PNG 灰度预览图 + NDVI/掩膜/结果三栏概览图
-- **中英文界面**：独立 **Language** 菜单即时切换（菜单标题任何语言下均显示
-  "Language"），重启后记忆
-- **深浅主题**：默认跟随 Windows 系统深色模式，「视图 → 主题」可手动覆盖
-- **隐私保护**：不联网、不上传数据；界面与日志中的本机路径自动脱敏
-  （用户目录显示为 `~`，配置目录显示为 `%APPDATA%`）
-- **工程化**：参数校验、配置与预设持久化、滚动日志、44 项单元测试、
-  GitHub Actions CI、进程池不可用时自动降级串行
+---
 
-## 波段约定（M3M 正射镶嵌图）
+## Why VegExtract?
 
-| Band | 含义 |
-|------|------|
-| 1 | Green |
-| 2 | Red |
-| 3 | RedEdge |
-| 4 | NIR |
-| 5 | Alpha |
+- **5 Vegetation Segmentation Indices** — not just NDVI:
+  - **NDVI** (`Red + NIR`) — balanced default for general farmland
+  - **OSAVI** (`Red + NIR`, scale-adaptive) — suppresses bright/dark soil background in sparse **seedling** imagery
+  - **NDRE** (`RedEdge + NIR`) — prevents saturation in **dense closed canopies**
+  - **GNDVI** (`Green + NIR`) — robust for **yellowing leaves** or red-soil backgrounds
+  - **ExG** (`2G - R - B`, no NIR needed) — works out-of-the-box on **standard 3-band RGB drones** (Mavic 3 / Mini / P4R)
+- **9 One-Click Beginner Scenario Presets** — pick directly by photo condition (General Farmland, Sparse Seedlings, Dense Canopy, Heavy Shadows, Dark Wet Soil, Yellowing Canopy, Green/Magenta Fringes, Cubert X20P 164-band, or Standard RGB Drone).
+- **14 Built-in Sensor Presets + Excel Wavelength Paste + ENVI `.hdr`** — includes **Cubert ULTRIS X20P (164 bands, 350–1002 nm)**, DJI M3M/P4M, MicaSense RedEdge/Altum/Dual, Parrot Sequoia, Sentera 6X, Headwall Nano, Specim FX10, Resonon Pika L, Sentinel-2, and Generic RGB. Copy & paste band–wavelength columns directly from Excel (`Ctrl+V`) or drag-and-drop an ENVI `.hdr` file to auto-match bands.
+- **Hyperspectral-Ready Streaming Engine** — reads only the 2–3 bands needed for masking, frees memory immediately, and streams multi-band GeoTIFF output in compressed chunks (`LZW`/`DEFLATE`, tiled, `BIGTIFF=IF_SAFER`), keeping memory low even on 164–300 band cubes.
+- **Automatic Hardware Resource Scheduling** — automatically detects CPU cores and available RAM at runtime to maximize multi-process + OpenCV/GDAL/chunked multi-thread throughput with zero manual tuning.
+- **~1s Quick Trial Preview** — test parameters on a downsampled preview before launching a full batch.
+- **Formal Bilingual Desktop App** — understated light/dark themes following Windows, instant **Language** menu (`English` / `中文`), wheel-scroll protection on spinboxes/combos, and 100% offline local path redaction.
 
-## 快速开始
+---
 
-### 方式一：图形界面（推荐）
+## Quick Scenario Presets (Beginner Guide)
 
-```powershell
-# 首次安装依赖
-python -m venv .venv --system-site-packages
-.\.venv\Scripts\python -m pip install PySide6
+| Photo Condition | Preset | Index & Key Settings |
+|-----------------|--------|----------------------|
+| Typical sunny farmland | **General Farmland** | `NDVI`, Standard Otsu (`margin=0.05`, `NIR=15%`) |
+| Sparse seedlings / lots of soil | **Seedling / Bare Soil** | `OSAVI`, Standard Otsu (`margin=0.06`, `NIR=18%`) |
+| Closed dense crop canopy | **Dense Closed Canopy** | `NDRE` (fallback `NDVI`), Adaptive high-canopy cap + Shadow recovery |
+| Overcast / strong canopy shadows | **Heavy Shadows** | `NDVI`, Adaptive (`margin=0.02`, `NIR=5%`) + Shadow recovery (`4 px`) |
+| Irrigated dark wet soil / glints | **Dark Wet Soil** | `NDVI`, Strict (`margin=0.07`, `NIR=25%`, `min_px=80`) |
+| Yellowing / late stage / red soil | **Yellowing / Red Soil** | `GNDVI`, Adaptive protection |
+| Green/magenta fringes on leaf edges | **Band Misalignment Fix** | `NDVI` + Red→NIR ECC Registration + Green Artifact Removal |
+| Cubert ULTRIS X20P cube | **Hyperspectral X20P** | Auto-loads 164-band `350–1002 nm` table + Adaptive protection |
+| Normal RGB drone photo (no NIR) | **Standard RGB UAV** | Generic 3-band RGB + `ExG` index (`NIR=0`) |
 
-# 启动
-.\.venv\Scripts\python main.py
+---
+
+## Supported Sensors & Formats
+
+- **Formats**: GeoTIFF (`.tif`, `.tiff`) and ENVI hyperspectral cubes (`.bsq`, `.bil`, `.bip`, `.img`, `.dat` with sidecar `.hdr`).
+- **Built-in Sensor Presets (14)**:
+  `DJI M3M` · `Cubert ULTRIS X20P (164 bands)` · `DJI P4M` · `MicaSense RedEdge-MX/P` · `MicaSense Altum/PT` · `MicaSense Dual (10-band)` · `Parrot Sequoia` · `Sentera 6X` · `Headwall Nano-Hyperspec (270 bands)` · `Specim FX10 (224 bands)` · `Resonon Pika L (281 bands)` · `Sentinel-2 (4-band)` · `Generic RGB+NIR` · `Generic RGB (3-band)` · `Custom (Excel Paste / .hdr)`
+
+---
+
+## Quick Start
+
+### Option 1: Portable Windows `.exe` (Recommended)
+
+Download the latest `VegExtract-v*-win64.zip` from [GitHub Releases](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/releases), extract it, and double-click `VegExtract.exe`. No Python needed.
+
+### Option 2: Run from Source (GUI)
+
+```bash
+pip install -r requirements.txt
+python main.py
 ```
 
-1. 点击「浏览…」选择存放原始 .tif 影像的输入目录
-2. 输出默认保存到 `<输入目录>\tif_clean`
-3. 按需调整参数，点击「开始处理」
-4. 双击文件列表中的文件名查看预览图
-5. 可把常用参数保存为预设
+### Option 3: Command Line (Batch & Automation)
 
-### 方式二：命令行
+```bash
+# Default DJI M3M batch (auto hardware scheduling)
+python -m tifclean /path/to/tifs
 
-```powershell
-python -m tifclean C:\path\to\tifs
-python -m tifclean C:\path\to\tifs -o D:\out -j 4 --ndvi-margin 0.05
+# Cubert X20P 164-band hyperspectral with NDRE dense-canopy preset
+python -m tifclean /path/to/x20p_cubes --sensor cubert_x20p --scene dense_canopy -o /path/to/out
+
+# Custom hyperspectral sensor via ENVI .hdr file
+python -m tifclean /path/to/cubes --hdr wavelengths.hdr --index osavi
+
+# Standard 3-band RGB drone photos (no NIR needed)
+python -m tifclean /path/to/rgb_photos --scene rgb_drone
+
+# Inspect all CLI flags
 python -m tifclean --help
 ```
 
-### 方式三：免安装 exe
+---
 
-运行 `scripts\build_exe.ps1`，产物在 `dist\VegExtract\VegExtract.exe`，
-整个文件夹拷贝到任意 Windows 10/11 64 位电脑即可运行（无需 Python）。
+## Outputs
 
-## 目录结构
+Every batch produces inside `<input>/tif_clean` (or your chosen output directory):
 
-```
-├── main.py                  # GUI 启动入口
-├── tifclean/                # 主包
-│   ├── core/processing.py   # 核心算法（NDVI Otsu + NIR 下限）
-│   ├── batch.py             # 多进程批量 + 进度/取消事件 + 串行降级
-│   ├── preview.py           # 预览图/概览图生成
-│   ├── params.py            # 参数校验与预设序列化
-│   ├── config.py            # 配置持久化（%APPDATA%\VegExtract）
-│   ├── i18n.py              # 中英文国际化
-│   ├── privacy.py           # 路径脱敏
-│   ├── cli.py               # 命令行入口
-│   └── gui/                 # PySide6 界面（样式/主题/图标/后台线程）
-├── tests/                   # 44 项单元测试与合成数据测试
-├── assets/                  # 图标与界面截图
-├── scripts/                 # 构建脚本（build_exe.ps1、make_icon.py 等）
-├── .github/workflows/       # GitHub Actions CI（自动跑测试）
-└── VegExtract.spec          # PyInstaller 配置
+1. **`<name>_cleaned.tif`** — Soil-removed GeoTIFF matching input bit depth & band count, with band descriptions/wavelength tags preserved and an embedded TIFF internal mask.
+2. **`<name>_overview.png` & `<name>_preview.png`** — Fast downsampled 3-panel diagnostic overview (`Index / Mask / Result`) and grayscale preview.
+3. **`vegextract_summary.csv`** — Ready-to-analyze table recording vegetation coverage (%), index & Otsu threshold, NIR floor, band indices, and elapsed time per file.
+
+---
+
+## Development & Automated Slim Releases
+
+```bash
+# Run full unit test suite
+python -m pytest tests -q
+
+# Run headless GUI smoke test
+QT_QPA_PLATFORM=offscreen python scripts/gui_smoke.py
 ```
 
-## 常见问题
+Pushing a version tag (e.g. `git tag v1.5.0 && git push origin v1.5.0`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds a clean Python 3.12 Windows portable bundle (~85 MB zipped, free of Conda MKL bloat), runs automated `--smoke` & `--selftest-batch` checks on the frozen `.exe`, and publishes the ZIP + `SHA256SUMS.txt` directly to GitHub Releases.
 
-| 现象 | 调整 |
-|------|------|
-| 植被提取过多/过少 | 「NDVI 余量」或「NIR 百分位」 |
-| 叶片边缘有绿色/紫色彩边 | 勾选「波段配准」+「绿色污染清除」 |
-| 冠层阴影被误删 | 勾选「阴影叶片恢复」（2~5 像素） |
-| 大量小碎片 | 增大「最小连通域」 |
-| 内存紧张/影像超大 | 「并行进程数」保持 1 |
-| 冠层整体偏亮时植被过少 | 分割方法切换为「自适应（高冠层保护）」 |
+---
 
-## 已知说明
+## Citation & License
 
-- 整幅处理大影像（>2GB）需 12GB+ 内存，处理时间以分钟计。
-- 在受限环境中多进程不可用时自动退回串行处理并给出提示，结果不受影响。
+If VegExtract helps your research, please consider starring the repository and citing it via [`CITATION.cff`](CITATION.cff):
 
-## 许可证
+```bibtex
+@software{pan_vegextract_2026,
+  author  = {Pan, Yanyu},
+  title   = {VegExtract: Multi/Hyperspectral and RGB Vegetation Extraction Tool},
+  version = {1.5.0},
+  year    = {2026},
+  license = {MIT},
+  url     = {https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner}
+}
+```
 
-[MIT](LICENSE) © 2026 Pan Yanyu
+Released under the [MIT License](LICENSE) © 2026 Pan Yanyu.

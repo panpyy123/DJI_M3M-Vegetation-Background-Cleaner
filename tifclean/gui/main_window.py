@@ -1,14 +1,16 @@
-"""主窗口：文件列表 + 参数面板 + 批量处理 + 日志 + 预览。
+"""主窗口：文件列表 + 传感器/波段选择器 + 智能资源调度 + 批量处理 + 快速试算 + 日志 + 预览。
 
-- 全部界面文本经 i18n.tr() 渲染，支持中英文实时切换；
-- 主题跟随 Windows 深色模式（可手动覆盖）；
-- 日志与提示中的本机路径经 privacy.redact() 脱敏。
+- 支持多光谱与高光谱（含 Cubert X20P 164 波段及 13 种主流设备预设、Excel 波长粘贴、ENVI .hdr 导入）；
+- 全自动智能资源调度（自动检测本机 CPU 与内存并最大化并发，无需手动设置性能选项）；
+- 禁用数值框与下拉框的鼠标滚轮误选/误改；
+- 正式克制的低饱和深浅主题，支持中英文实时切换与本地路径脱敏。
 """
 from __future__ import annotations
 
 import logging
 import os
 import time
+from typing import Dict
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QPixmap
@@ -16,24 +18,30 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
     QDockWidget, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QMainWindow, QMenuBar, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QScrollArea, QSpinBox,
+    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
     QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
     QWidget,
 )
 
 from .. import COPYRIGHT, __version__
-from ..batch import batch_files_in_dir
+from ..batch import batch_files_in_dir, build_unique_stems
 from ..config import AppConfig
-from ..i18n import (LANG_LABELS, SUPPORTED, get_language, method_label,
-                    set_language, stage_label, tr)
-from ..params import METHOD_ADAPTIVE, METHOD_STANDARD_OTSU, ProcessingParams
+from ..i18n import (LANG_LABELS, SUPPORTED, get_language, index_label,
+                    method_label, perf_label, set_language, stage_label, tr)
+from ..params import (INDEX_EXG, INDEX_NDVI, METHOD_ADAPTIVE,
+                      METHOD_STANDARD_OTSU, VEG_INDICES, ProcessingParams)
+from ..performance import (PERF_AUTO, detect_hardware, resolve_auto_tuning)
+from ..presets import SCENARIO_ORDER, apply_scenario, get_scenario
 from ..privacy import redact
+from ..sensors import (SENSOR_CUSTOM, SENSOR_ORDER, format_band_wavelength,
+                       get_sensor_preset, parse_envi_hdr, recommend_all_bands)
+from .band_dialog import BandSelectorDialog
 from .icons import app_icon
 from .style import (THEME_AUTO, THEME_DARK, THEME_LABELS, THEME_LIGHT,
                     build_stylesheet, detect_system_dark, resolve_theme)
-from .widgets import FolderRow, ImageLabel
+from .widgets import FolderRow, ImageLabel, disable_wheel_on_inputs
 from .worker import (STATUS_CANCELLED, STATUS_FAIL, STATUS_OK, STATUS_RUNNING,
-                     BatchWorker)
+                     BatchWorker, QuickTrialWorker)
 
 log = logging.getLogger(__name__)
 
@@ -47,13 +55,13 @@ _STATUS_KEYS = {
     STATUS_CANCELLED: "status.cancelled",
 }
 
-# 日志面板配色（随主题切换；浅色主题为浅底深字，深色主题为深底浅字）
-_LOG_COLORS_DARK_PANEL = {"info": "#d8dee6", "warn": "#e5c07b",
-                           "error": "#e06c75", "ok": "#98c379"}
-_LOG_COLORS_LIGHT_PANEL = {"info": "#374151", "warn": "#b45309",
-                            "error": "#b91c1c", "ok": "#15803d"}
-_LOG_TS_DARK = "#6b7a88"
-_LOG_TS_LIGHT = "#9ca3af"
+# 日志面板配色（正式低饱和色系）
+_LOG_COLORS_DARK_PANEL = {"info": "#cfd6df", "warn": "#c9ad78",
+                           "error": "#c98888", "ok": "#84a993"}
+_LOG_COLORS_LIGHT_PANEL = {"info": "#374151", "warn": "#8a6116",
+                            "error": "#963838", "ok": "#355f4b"}
+_LOG_TS_DARK = "#6b7684"
+_LOG_TS_LIGHT = "#8f9aa6"
 
 
 def human_size(num: float) -> str:
@@ -69,13 +77,21 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.config = AppConfig()
         self._check_image = check_image
+        self._hw = detect_hardware()
         self.worker: BatchWorker | None = None
-        self._files = []           # [(stem, full_path)]
+        self._trial_worker: QuickTrialWorker | None = None
+        self._files = []           # [(unique_stem, full_path)]
         self._previews = {}        # stem -> {"preview": path, "overview": path}
-        self._log_entries = []     # [(level, text)] 环形缓冲，供换主题重渲染
+        self._trial_pixmaps = {}   # stem -> {"preview": QPixmap, "overview": QPixmap, "stats": dict}
+        self._log_entries = []     # [(stamp, level, text)] 保留原始时间戳供换主题重绘
+        self._band_wavelengths: Dict[int, float] = {}
+        self._rededge_band: int = 3
+        self._blue_band: int = 0
         self._current_stem = None
         self._t_start = 0.0
         self._running = False
+        self._updating_sensor = False
+        self._updating_scene = False
 
         data = self.config.data
         self._theme_pref = data.get("theme") or THEME_AUTO
@@ -100,7 +116,7 @@ class MainWindow(QMainWindow):
     # ==================================================================
     def _build_ui(self) -> None:
         self.resize(1400, 900)
-        self.setMinimumSize(1180, 760)
+        self.setMinimumSize(1160, 740)
         self.setAcceptDrops(True)
 
         splitter = QSplitter(Qt.Horizontal)
@@ -108,7 +124,7 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self._build_right_tabs())
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
-        splitter.setSizes([860, 520])
+        splitter.setSizes([800, 580])
         self.setCentralWidget(splitter)
 
         self._build_menus()
@@ -124,6 +140,9 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, self.log_dock)
 
         self._build_status_bar()
+
+        # 全局禁用数值框与下拉框的鼠标滚轮误选/误改
+        disable_wheel_on_inputs(self)
 
     def _build_menus(self) -> None:
         menu_bar = QMenuBar(self)
@@ -153,7 +172,7 @@ class MainWindow(QMainWindow):
         self.act_quit.triggered.connect(self.close)
         self.file_menu.addAction(self.act_quit)
 
-        # ---- 语言：独立顶级菜单，标题恒为 "Language"（任何语言下可识别）----
+        # ---- 语言：独立顶级菜单，标题恒为 "Language" ----
         self.lang_menu = menu_bar.addMenu("Language")
         self.lang_group = QActionGroup(self)
         self.lang_group.setExclusive(True)
@@ -194,7 +213,6 @@ class MainWindow(QMainWindow):
         self.help_menu.addAction(self.act_about)
 
     def _build_header(self) -> QWidget:
-        """顶部品牌条：图标 + 应用名 + 副标题。"""
         header = QWidget()
         header.setObjectName("appHeader")
         header.setFixedHeight(56)
@@ -203,13 +221,13 @@ class MainWindow(QMainWindow):
         row.setSpacing(12)
 
         icon_label = QLabel()
-        icon_label.setPixmap(app_icon().pixmap(36, 36))
-        icon_label.setFixedSize(36, 36)
+        icon_label.setPixmap(app_icon().pixmap(34, 34))
+        icon_label.setFixedSize(34, 34)
         icon_label.setStyleSheet("background: transparent;")
         row.addWidget(icon_label)
 
         text_col = QVBoxLayout()
-        text_col.setSpacing(0)
+        text_col.setSpacing(1)
         self.header_title = QLabel()
         self.header_title.setObjectName("appHeaderTitle")
         self.header_subtitle = QLabel()
@@ -226,7 +244,6 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(10)
 
-        # ---- 顶部品牌条 ----
         layout.addWidget(self._build_header())
 
         # ---- 输入/输出目录 ----
@@ -239,6 +256,7 @@ class MainWindow(QMainWindow):
         dir_layout.addWidget(self.input_row)
 
         out_row_widget = QWidget()
+        out_row_widget.setStyleSheet("background: transparent;")
         out_row_layout = QVBoxLayout(out_row_widget)
         out_row_layout.setContentsMargins(0, 0, 0, 0)
         out_row_layout.setSpacing(4)
@@ -252,11 +270,11 @@ class MainWindow(QMainWindow):
         dir_layout.addWidget(out_row_widget)
         layout.addWidget(self.dirs_group)
 
-        # ---- 文件列表 ----
+        # ---- 文件列表（文件名 / 状态 / 植被占比 / 大小）----
         self.files_group = QGroupBox()
         files_layout = QVBoxLayout(self.files_group)
         files_layout.setSpacing(6)
-        self.table = QTableWidget(0, 3)
+        self.table = QTableWidget(0, 4)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -269,7 +287,8 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        header.setMinimumSectionSize(64)
+        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        header.setMinimumSectionSize(60)
         self.table.cellDoubleClicked.connect(
             lambda row, _col: self._show_preview_for_row(row))
         files_layout.addWidget(self.table)
@@ -283,13 +302,18 @@ class MainWindow(QMainWindow):
         btn_row.setSpacing(8)
         self.start_button = QPushButton()
         self.start_button.setObjectName("primaryButton")
-        self.start_button.setMinimumWidth(140)
+        self.start_button.setMinimumWidth(132)
         self.start_button.clicked.connect(self.on_start)
         btn_row.addWidget(self.start_button)
 
+        self.trial_button = QPushButton()
+        self.trial_button.setMinimumWidth(96)
+        self.trial_button.clicked.connect(self.on_quick_trial)
+        btn_row.addWidget(self.trial_button)
+
         self.cancel_button = QPushButton()
         self.cancel_button.setObjectName("dangerButton")
-        self.cancel_button.setMinimumWidth(84)
+        self.cancel_button.setMinimumWidth(80)
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self.on_cancel)
         btn_row.addWidget(self.cancel_button)
@@ -315,13 +339,108 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QScrollArea.NoFrame)
         outer.addWidget(scroll)
 
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
+
+        # ---- 新手快速场景预设（按照片状态一键配置） ----
+        self.scene_group = QGroupBox()
+        sc_layout = QVBoxLayout(self.scene_group)
+        sc_layout.setContentsMargins(4, 6, 4, 4)
+        sc_layout.setSpacing(6)
+        sc_row = QHBoxLayout()
+        sc_row.setContentsMargins(0, 0, 0, 0)
+        sc_row.setSpacing(10)
+        self.label_scene = QLabel()
+        self.label_scene.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.scene_combo = QComboBox()
+        self.scene_combo.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.scene_combo.setMinimumContentsLength(10)
+        self.scene_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.scene_combo.addItem("", None)
+        for key in SCENARIO_ORDER:
+            self.scene_combo.addItem("", key)
+        self.scene_combo.currentIndexChanged.connect(self._on_scene_selected)
+        sc_row.addWidget(self.label_scene)
+        sc_row.addWidget(self.scene_combo, 1)
+        sc_row_w = QWidget()
+        sc_row_w.setStyleSheet("background: transparent;")
+        sc_row_w.setLayout(sc_row)
+        sc_layout.addWidget(sc_row_w)
+        self.scene_desc_label = QLabel()
+        self.scene_desc_label.setObjectName("hintLabel")
+        self.scene_desc_label.setWordWrap(True)
+        sc_layout.addWidget(self.scene_desc_label)
+        layout.addWidget(self.scene_group)
+
+        # ---- 传感器与波段选择（多光谱 / 高光谱 / RGB） ----
+        self.sensor_group = QGroupBox()
+        sgrid = QGridLayout(self.sensor_group)
+        sgrid.setContentsMargins(4, 6, 4, 4)
+        sgrid.setHorizontalSpacing(10)
+        sgrid.setVerticalSpacing(8)
+        sgrid.setColumnStretch(0, 0)
+        sgrid.setColumnStretch(1, 1)
+
+        self.label_sensor = QLabel()
+        self.label_sensor.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        sgrid.addWidget(self.label_sensor, 0, 0)
+        self.sensor_combo = QComboBox()
+        self.sensor_combo.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.sensor_combo.setMinimumContentsLength(10)
+        self.sensor_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        for key in SENSOR_ORDER:
+            self.sensor_combo.addItem("", key)
+        self.sensor_combo.currentIndexChanged.connect(self._on_sensor_changed)
+        sgrid.addWidget(self.sensor_combo, 0, 1)
+
+        bands_widget = QWidget()
+        bands_widget.setStyleSheet("background: transparent;")
+        bands_row = QHBoxLayout(bands_widget)
+        bands_row.setContentsMargins(0, 0, 0, 0)
+        bands_row.setSpacing(6)
+        self.label_red_band = QLabel()
+        self.red_band_spin = QSpinBox()
+        self.red_band_spin.setRange(1, 2048)
+        self.red_band_spin.setMinimumWidth(58)
+        self.red_band_spin.setValue(2)
+        self.red_band_spin.valueChanged.connect(self._on_manual_band_changed)
+        self.label_nir_band = QLabel()
+        self.nir_band_spin = QSpinBox()
+        self.nir_band_spin.setRange(1, 2048)
+        self.nir_band_spin.setMinimumWidth(58)
+        self.nir_band_spin.setValue(4)
+        self.nir_band_spin.valueChanged.connect(self._on_manual_band_changed)
+        self.label_green_band = QLabel()
+        self.green_band_spin = QSpinBox()
+        self.green_band_spin.setRange(1, 2048)
+        self.green_band_spin.setMinimumWidth(58)
+        self.green_band_spin.setValue(1)
+        self.green_band_spin.valueChanged.connect(self._on_manual_band_changed)
+        bands_row.addWidget(self.label_red_band)
+        bands_row.addWidget(self.red_band_spin, 1)
+        bands_row.addWidget(self.label_nir_band)
+        bands_row.addWidget(self.nir_band_spin, 1)
+        bands_row.addWidget(self.label_green_band)
+        bands_row.addWidget(self.green_band_spin, 1)
+        sgrid.addWidget(bands_widget, 1, 0, 1, 2)
+
+        self.band_summary_label = QLabel()
+        self.band_summary_label.setObjectName("hintLabel")
+        self.band_summary_label.setWordWrap(True)
+        sgrid.addWidget(self.band_summary_label, 2, 0, 1, 2)
+
+        self.band_selector_btn = QPushButton()
+        self.band_selector_btn.clicked.connect(self.open_band_selector)
+        sgrid.addWidget(self.band_selector_btn, 3, 0, 1, 2)
+        layout.addWidget(self.sensor_group)
 
         # ---- 基本参数 ----
         self.basic_group = QGroupBox()
@@ -340,40 +459,48 @@ class MainWindow(QMainWindow):
             grid.addWidget(label, row, 0)
             return label
 
-        self.label_method = _add_label(0, "tip.method")
+        self.label_veg_index = _add_label(0, "tip.veg_index")
+        self.veg_index_combo = QComboBox()
+        self.veg_index_combo.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.veg_index_combo.setMinimumContentsLength(10)
+        self.veg_index_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        for idx_key in VEG_INDICES:
+            self.veg_index_combo.addItem("", idx_key)
+        grid.addWidget(self.veg_index_combo, 0, 1)
+
+        self.label_method = _add_label(1, "tip.method")
         self.method_combo = QComboBox()
+        self.method_combo.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.method_combo.setMinimumContentsLength(10)
+        self.method_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.method_combo.addItem("", METHOD_STANDARD_OTSU)
         self.method_combo.addItem("", METHOD_ADAPTIVE)
-        grid.addWidget(self.method_combo, 0, 1)
+        grid.addWidget(self.method_combo, 1, 1)
 
-        self.label_ndvi = _add_label(1, "tip.ndvi_margin")
+        self.label_ndvi = _add_label(2, "tip.ndvi_margin")
         self.ndvi_margin_spin = QDoubleSpinBox()
         self.ndvi_margin_spin.setRange(-0.2, 0.5)
         self.ndvi_margin_spin.setDecimals(3)
         self.ndvi_margin_spin.setSingleStep(0.01)
         self.ndvi_margin_spin.setValue(0.05)
-        grid.addWidget(self.ndvi_margin_spin, 1, 1)
+        grid.addWidget(self.ndvi_margin_spin, 2, 1)
 
-        self.label_nir = _add_label(2, "tip.nir_pct")
+        self.label_nir = _add_label(3, "tip.nir_pct")
         self.nir_pct_spin = QDoubleSpinBox()
         self.nir_pct_spin.setRange(0, 50)
         self.nir_pct_spin.setDecimals(1)
         self.nir_pct_spin.setSingleStep(1.0)
         self.nir_pct_spin.setValue(15)
-        grid.addWidget(self.nir_pct_spin, 2, 1)
+        grid.addWidget(self.nir_pct_spin, 3, 1)
 
-        self.label_minpx = _add_label(3, "tip.min_pixels")
+        self.label_minpx = _add_label(4, "tip.min_pixels")
         self.min_pixels_spin = QSpinBox()
         self.min_pixels_spin.setRange(0, 10_000_000)
         self.min_pixels_spin.setSingleStep(10)
         self.min_pixels_spin.setValue(50)
-        grid.addWidget(self.min_pixels_spin, 3, 1)
-
-        self.label_workers = _add_label(4, "tip.workers")
-        self.workers_spin = QSpinBox()
-        self.workers_spin.setRange(1, 32)
-        self.workers_spin.setValue(1)
-        grid.addWidget(self.workers_spin, 4, 1)
+        grid.addWidget(self.min_pixels_spin, 4, 1)
         layout.addWidget(self.basic_group)
 
         # ---- 高级选项 ----
@@ -414,12 +541,15 @@ class MainWindow(QMainWindow):
         self.green_threshold_spin.setDecimals(2)
         self.green_threshold_spin.setSingleStep(0.01)
         self.green_threshold_spin.setValue(0.02)
+        self.green_threshold_spin.setMinimumWidth(86)
         self.green_dilation_spin = QSpinBox()
         self.green_dilation_spin.setRange(0, 50)
         self.green_dilation_spin.setValue(3)
+        self.green_dilation_spin.setMinimumWidth(86)
         green_row.addWidget(self.green_threshold_spin, 1)
         green_row.addWidget(self.green_dilation_spin, 1)
         green_widget = QWidget()
+        green_widget.setStyleSheet("background: transparent;")
         green_widget.setLayout(green_row)
         agrid.addWidget(green_widget, 2, 1)
         self.green_chk.toggled.connect(self.green_threshold_spin.setEnabled)
@@ -509,6 +639,7 @@ class MainWindow(QMainWindow):
     # 文本渲染（retranslate）
     # ==================================================================
     def _retranslate(self) -> None:
+        lang = get_language()
         self.setWindowTitle(tr("app.title", __version__))
 
         self.file_menu.setTitle(tr("menu.file"))
@@ -521,7 +652,6 @@ class MainWindow(QMainWindow):
         self.act_quit.setText(tr("menu.quit"))
         self.act_help.setText(tr("menu.usage"))
         self.act_about.setText(tr("menu.about"))
-        # 语言菜单标题保持恒定 "Language"，不做翻译
         self.theme_menu.setTitle(tr("menu.theme"))
         for code, action in self.theme_actions.items():
             action.setText(tr(THEME_LABELS[code]))
@@ -536,9 +666,12 @@ class MainWindow(QMainWindow):
         self.auto_output_chk.setText(tr("dir.auto_output"))
 
         self.files_group.setTitle(tr("group.files"))
-        self.table.setHorizontalHeaderLabels(
-            [tr("table.name"), tr("table.status"), tr("table.size")])
+        self.table.setHorizontalHeaderLabels([
+            tr("table.name"), tr("table.status"),
+            tr("table.veg_pct"), tr("table.size"),
+        ])
         self.start_button.setText(tr("btn.start"))
+        self.trial_button.setText(tr("btn.trial"))
         self.cancel_button.setText(tr("btn.cancel"))
         self.open_output_btn.setText(tr("btn.open_output"))
         self.preview_open_btn.setText(tr("btn.open_output"))
@@ -546,10 +679,55 @@ class MainWindow(QMainWindow):
         self.tabs.setTabText(0, tr("tab.params"))
         self.tabs.setTabText(1, tr("tab.preview"))
 
+        # 快速场景预设区
+        self.scene_group.setTitle(tr("group.scene"))
+        self.label_scene.setText(tr("scene.label"))
+        self._updating_scene = True
+        try:
+            self.scene_combo.setItemText(0, tr("scene.placeholder"))
+            for i in range(1, self.scene_combo.count()):
+                skey = self.scene_combo.itemData(i)
+                sc = get_scenario(skey)
+                if sc is not None:
+                    self.scene_combo.setItemText(i, tr(sc.label_key))
+        finally:
+            self._updating_scene = False
+        cur_sc = get_scenario(self.scene_combo.currentData() or "")
+        self.scene_desc_label.setText(
+            tr(cur_sc.desc_key) if cur_sc is not None else tr("scene.general.desc")
+        )
+
+        # 传感器与波段区
+        self.sensor_group.setTitle(tr("group.sensor"))
+        self.label_sensor.setText(tr("sensor.preset"))
+        self.label_sensor.setToolTip(tr("tip.sensor"))
+        self.sensor_combo.setToolTip(tr("tip.sensor"))
+        for i in range(self.sensor_combo.count()):
+            key = self.sensor_combo.itemData(i)
+            preset = get_sensor_preset(key)
+            self.sensor_combo.setItemText(
+                i, preset.display_name(lang) if preset else tr("sensor.custom")
+            )
+        self.label_red_band.setText(tr("band.red"))
+        self.red_band_spin.setToolTip(tr("tip.red_band"))
+        self.label_nir_band.setText(tr("band.nir"))
+        self.nir_band_spin.setToolTip(tr("tip.nir_band"))
+        self.label_green_band.setText(tr("band.green"))
+        self.green_band_spin.setToolTip(tr("tip.green_band"))
+        self.band_selector_btn.setText(tr("band.selector_btn"))
+        self._update_band_summary()
+
         self.basic_group.setTitle(tr("group.basic"))
         self.advanced_group.setTitle(tr("group.advanced"))
         self.output_group.setTitle(tr("group.output"))
         self.preset_group.setTitle(tr("group.presets"))
+
+        self.label_veg_index.setText(tr("param.veg_index"))
+        self.label_veg_index.setToolTip(tr("tip.veg_index"))
+        self.veg_index_combo.setToolTip(tr("tip.veg_index"))
+        for i in range(self.veg_index_combo.count()):
+            ikey = self.veg_index_combo.itemData(i)
+            self.veg_index_combo.setItemText(i, index_label(ikey))
 
         self.label_method.setText(tr("param.method"))
         self.label_method.setToolTip(tr("tip.method"))
@@ -559,8 +737,6 @@ class MainWindow(QMainWindow):
         self.label_nir.setToolTip(tr("tip.nir_pct"))
         self.label_minpx.setText(tr("param.min_pixels"))
         self.label_minpx.setToolTip(tr("tip.min_pixels"))
-        self.label_workers.setText(tr("param.workers"))
-        self.label_workers.setToolTip(tr("tip.workers"))
 
         for i in range(self.method_combo.count()):
             key = self.method_combo.itemData(i)
@@ -601,17 +777,126 @@ class MainWindow(QMainWindow):
         if not self._running:
             self.status_label.setText(tr("status.ready"))
 
-        # 语言菜单勾选态
-        current = get_language()
         for code, action in self.lang_actions.items():
-            action.setChecked(code == current)
+            action.setChecked(code == lang)
 
-        # 表格状态列按新语言重绘
         for row in range(self.table.rowCount()):
             item = self.table.item(row, 1)
             if item is not None:
                 key = item.data(Qt.UserRole) or STATUS_WAIT
                 item.setText(tr(_STATUS_KEYS.get(key, "status.wait")))
+
+    # ==================================================================
+    # 快速场景预设 & 传感器与波段交互
+    # ==================================================================
+    def _on_scene_selected(self, index: int) -> None:
+        if self._updating_scene:
+            return
+        key = self.scene_combo.itemData(index)
+        sc = get_scenario(key or "")
+        if sc is None:
+            return
+        new_params = apply_scenario(self.collect_params(), key)
+        self.apply_params(new_params)
+        self.scene_desc_label.setText(tr(sc.desc_key))
+        self._log("info", tr("log.scene_applied", tr(sc.label_key)))
+
+    def _effective_wavelengths(self) -> Dict[int, float]:
+        if self._band_wavelengths:
+            return self._band_wavelengths
+        preset = get_sensor_preset(self.sensor_combo.currentData() or "")
+        return preset.wavelength_map() if preset else {}
+
+    def _update_band_summary(self) -> None:
+        wls = self._effective_wavelengths()
+        r_txt = f"Red={format_band_wavelength(self.red_band_spin.value(), wls)}"
+        n_txt = f"NIR={format_band_wavelength(self.nir_band_spin.value(), wls)}"
+        g_txt = f"Green={format_band_wavelength(self.green_band_spin.value(), wls)}"
+        if wls:
+            self.band_summary_label.setText(
+                tr("band.summary", r_txt, n_txt, g_txt, len(wls))
+            )
+        else:
+            self.band_summary_label.setText(
+                tr("band.summary_no_wl", r_txt, n_txt, g_txt)
+            )
+
+    def _on_sensor_changed(self, _index: int) -> None:
+        if self._updating_sensor:
+            return
+        key = self.sensor_combo.currentData() or SENSOR_CUSTOM
+        preset = get_sensor_preset(key)
+        if preset is not None:
+            self._updating_sensor = True
+            try:
+                self._band_wavelengths = preset.wavelength_map()
+                self._rededge_band = preset.rededge_band
+                self._blue_band = preset.blue_band
+                self.red_band_spin.setValue(preset.red_band)
+                self.nir_band_spin.setValue(preset.nir_band)
+                self.green_band_spin.setValue(preset.green_band)
+                if preset.category == "rgb":
+                    idx = self.veg_index_combo.findData(INDEX_EXG)
+                    if idx >= 0:
+                        self.veg_index_combo.setCurrentIndex(idx)
+                    self.nir_pct_spin.setValue(0.0)
+            finally:
+                self._updating_sensor = False
+        self._update_band_summary()
+
+    def _on_manual_band_changed(self) -> None:
+        if self._updating_sensor:
+            return
+        preset = get_sensor_preset(self.sensor_combo.currentData() or "")
+        if preset is not None and (
+            self.red_band_spin.value() != preset.red_band
+            or self.nir_band_spin.value() != preset.nir_band
+            or self.green_band_spin.value() != preset.green_band
+        ):
+            self._updating_sensor = True
+            try:
+                idx = self.sensor_combo.findData(SENSOR_CUSTOM)
+                if idx >= 0:
+                    self.sensor_combo.setCurrentIndex(idx)
+            finally:
+                self._updating_sensor = False
+        self._update_band_summary()
+
+    def open_band_selector(self) -> None:
+        sample_path = None
+        row = self.table.currentRow()
+        if 0 <= row < len(self._files):
+            sample_path = self._files[row][1]
+        elif self._files:
+            sample_path = self._files[0][1]
+
+        dlg = BandSelectorDialog(
+            sensor_preset=self.sensor_combo.currentData() or SENSOR_CUSTOM,
+            red_band=self.red_band_spin.value(),
+            nir_band=self.nir_band_spin.value(),
+            green_band=self.green_band_spin.value(),
+            rededge_band=self._rededge_band,
+            blue_band=self._blue_band,
+            wavelengths=self._effective_wavelengths(),
+            sample_raster_path=sample_path,
+            parent=self,
+        )
+        if dlg.exec() != BandSelectorDialog.Accepted:
+            return
+        res = dlg.result_config()
+        self._updating_sensor = True
+        try:
+            self._band_wavelengths = dict(res["band_wavelengths"])
+            self._rededge_band = int(res.get("rededge_band", 0))
+            self._blue_band = int(res.get("blue_band", 0))
+            idx = self.sensor_combo.findData(res["sensor_preset"])
+            self.sensor_combo.setCurrentIndex(max(0, idx))
+            self.red_band_spin.setValue(res["red_band"])
+            self.nir_band_spin.setValue(res["nir_band"])
+            self.green_band_spin.setValue(res["green_band"])
+        finally:
+            self._updating_sensor = False
+        self._update_band_summary()
 
     # ==================================================================
     # 主题
@@ -670,7 +955,6 @@ class MainWindow(QMainWindow):
         self._on_auto_output_toggled(self.auto_output_chk.isChecked())
         self.apply_params(self.config.params)
         self._reload_preset_combo()
-        # 菜单勾选态
         pref = self._theme_pref
         for code, action in self.theme_actions.items():
             action.setChecked(code == pref)
@@ -687,7 +971,7 @@ class MainWindow(QMainWindow):
         try:
             self.config.params = self.collect_params()
         except ValueError:
-            pass  # 参数非法时不写配置
+            pass
         self.config.data["last_input_dir"] = self.input_row.text()
         self.config.data["last_output_dir"] = self.output_row.text()
         self.config.data["auto_output"] = self.auto_output_chk.isChecked()
@@ -704,6 +988,7 @@ class MainWindow(QMainWindow):
             ndvi_margin=self.ndvi_margin_spin.value(),
             nir_pct=self.nir_pct_spin.value(),
             min_veg_pixels=self.min_pixels_spin.value(),
+            veg_index=self.veg_index_combo.currentData() or INDEX_NDVI,
             enable_band_registration=self.reg_chk.isChecked(),
             max_shift_pixels=self.max_shift_spin.value(),
             enable_shadow_recovery=self.shadow_chk.isChecked(),
@@ -712,11 +997,37 @@ class MainWindow(QMainWindow):
             green_excess_threshold=self.green_threshold_spin.value(),
             green_mask_dilation=self.green_dilation_spin.value(),
             save_visuals=self.visuals_chk.isChecked(),
+            sensor_preset=self.sensor_combo.currentData() or SENSOR_CUSTOM,
+            red_band=self.red_band_spin.value(),
+            nir_band=self.nir_band_spin.value(),
+            green_band=self.green_band_spin.value(),
+            rededge_band=self._rededge_band,
+            blue_band=self._blue_band,
+            band_wavelengths=dict(self._band_wavelengths),
+            # 性能与并发全部智能调度（尽量满载硬件资源）
+            performance_profile=PERF_AUTO,
+            threads=0,
         )
         params.set_method(self.method_combo.currentData())
         return params
 
     def apply_params(self, params: ProcessingParams) -> None:
+        self._updating_sensor = True
+        try:
+            idx = self.sensor_combo.findData(params.sensor_preset)
+            self.sensor_combo.setCurrentIndex(max(0, idx))
+            self._band_wavelengths = dict(params.effective_wavelengths())
+            self._rededge_band = int(params.rededge_band)
+            self._blue_band = int(params.blue_band)
+            self.red_band_spin.setValue(params.red_band)
+            self.nir_band_spin.setValue(params.nir_band)
+            self.green_band_spin.setValue(params.green_band)
+        finally:
+            self._updating_sensor = False
+        self._update_band_summary()
+
+        vidx = self.veg_index_combo.findData(params.veg_index)
+        self.veg_index_combo.setCurrentIndex(max(0, vidx))
         self.method_combo.setCurrentIndex(
             max(0, self.method_combo.findData(params.method)))
         self.ndvi_margin_spin.setValue(params.ndvi_margin)
@@ -787,31 +1098,37 @@ class MainWindow(QMainWindow):
             self.file_count_label.setText(tr("files.input_missing"))
             self.status_label.setText(tr("status.ready"))
             return
+        raw_paths = list(batch_files_in_dir(input_dir))
+        self._files = build_unique_stems(raw_paths)
         total_bytes = 0
-        for path in batch_files_in_dir(input_dir):
-            stem = os.path.splitext(os.path.basename(path))[0]
-            try:
-                total_bytes += os.path.getsize(path)
-            except OSError:
-                pass
-            self._files.append((stem, path))
         for stem, path in self._files:
+            try:
+                sz = os.path.getsize(path)
+                total_bytes += sz
+                size_text = human_size(sz)
+            except OSError:
+                size_text = "?"
             row = self.table.rowCount()
             self.table.insertRow(row)
+
             name_item = QTableWidgetItem(stem)
             name_item.setData(Qt.UserRole, path)
             self.table.setItem(row, 0, name_item)
+
             status_item = QTableWidgetItem()
             status_item.setTextAlignment(Qt.AlignCenter)
             status_item.setData(Qt.UserRole, STATUS_WAIT)
+            status_item.setText(tr("status.wait"))
             self.table.setItem(row, 1, status_item)
-            try:
-                size_text = human_size(os.path.getsize(path))
-            except OSError:
-                size_text = "?"
+
+            veg_item = QTableWidgetItem("—")
+            veg_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table.setItem(row, 2, veg_item)
+
             size_item = QTableWidgetItem(size_text)
             size_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.table.setItem(row, 2, size_item)
+            self.table.setItem(row, 3, size_item)
+
         if self._files:
             self.file_count_label.setText(
                 tr("files.total", len(self._files),
@@ -832,7 +1149,69 @@ class MainWindow(QMainWindow):
             item.setText(tr(_STATUS_KEYS.get(key, "status.wait")))
 
     # ==================================================================
-    # 处理流程
+    # 快速试算预览（~1s 降采样调参）
+    # ==================================================================
+    def on_quick_trial(self) -> None:
+        if self.worker is not None or self._trial_worker is not None:
+            return
+        if not self._files:
+            QMessageBox.warning(self, tr("dlg.cannot_start"),
+                                tr("dlg.no_tifs"))
+            return
+        try:
+            params = self.collect_params().normalized()
+        except ValueError as exc:
+            QMessageBox.warning(self, tr("dlg.param_error"), str(exc))
+            return
+
+        row = self.table.currentRow()
+        if not (0 <= row < len(self._files)):
+            row = 0
+            self.table.selectRow(0)
+        stem, path = self._files[row]
+        self._current_stem = stem
+        self.trial_button.setEnabled(False)
+        self.status_label.setText(tr("status.trial_running", stem))
+
+        self._trial_worker = QuickTrialWorker(stem, path, params, parent=self)
+        self._trial_worker.trial_ready.connect(self._on_trial_ready)
+        self._trial_worker.trial_failed.connect(self._on_trial_failed)
+        self._trial_worker.finished.connect(self._on_trial_finished)
+        self._trial_worker.start()
+
+    def _on_trial_ready(self, stem: str, prev_bytes: bytes,
+                        over_bytes: bytes, stats: dict) -> None:
+        p_pix = QPixmap()
+        p_pix.loadFromData(prev_bytes, "PNG")
+        o_pix = QPixmap()
+        o_pix.loadFromData(over_bytes, "PNG")
+        self._trial_pixmaps[stem] = {
+            "preview": p_pix, "overview": o_pix, "stats": stats,
+        }
+        self._current_stem = stem
+        self._reload_preview(prefer_trial=True)
+        self._log("info", tr(
+            "log.trial_done", stem,
+            stats.get("veg_pct", 0.0),
+            stats.get("threshold", 0.0),
+            stats.get("scale", 1.0),
+        ))
+        self.status_label.setText(tr("status.ready"))
+
+    def _on_trial_failed(self, stem: str, err: str) -> None:
+        self._log("error", tr("log.trial_fail", stem, err))
+        self.status_label.setText(tr("status.ready"))
+        QMessageBox.warning(self, tr("dlg.param_error"), err)
+
+    def _on_trial_finished(self) -> None:
+        if self._trial_worker is not None:
+            self._trial_worker.deleteLater()
+            self._trial_worker = None
+        if not self._running:
+            self.trial_button.setEnabled(True)
+
+    # ==================================================================
+    # 批量处理流程（智能满载本机资源）
     # ==================================================================
     def _on_input_path_changed(self, _path: str) -> None:
         self.refresh_file_list()
@@ -868,17 +1247,26 @@ class MainWindow(QMainWindow):
             return
 
         paths = [path for _stem, path in self._files]
+        # 每次启动实时探测可用内存与核心数，智能拉满并发资源
+        hw = detect_hardware()
+        tuning = resolve_auto_tuning(num_tasks=len(paths), hw=hw)
+
         self._log("info", tr("log.batch_start", len(paths),
                              redact(output_dir)))
         self._log("info", tr(
-            "log.params", method_label(params.method), params.ndvi_margin,
-            params.nir_pct, params.min_veg_pixels, self.workers_spin.value(),
-            params.enable_band_registration, params.enable_shadow_recovery,
-            params.enable_green_artifact_removal))
+            "log.params", params.sensor_preset,
+            params.red_band, params.nir_band, params.green_band,
+            method_label(params.method), params.ndvi_margin,
+            params.nir_pct, params.min_veg_pixels,
+            perf_label(tuning.profile), tuning.workers, tuning.threads,
+        ))
 
         self._set_running(True)
         for row in range(self.table.rowCount()):
             self._render_row_status(row, STATUS_WAIT)
+            veg_item = self.table.item(row, 2)
+            if veg_item is not None:
+                veg_item.setText("—")
         self.progress_bar.setRange(0, len(paths))
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(True)
@@ -887,8 +1275,9 @@ class MainWindow(QMainWindow):
 
         self.worker = BatchWorker(
             paths, output_dir, params,
-            workers=self.workers_spin.value(), parent=self)
+            workers=tuning.workers, parent=self)
         self.worker.file_status.connect(self._on_file_status)
+        self.worker.file_stats.connect(self._on_file_stats)
         self.worker.stage_update.connect(self._on_stage)
         self.worker.progress.connect(self._on_progress)
         self.worker.preview_ready.connect(self._on_preview_ready)
@@ -908,14 +1297,22 @@ class MainWindow(QMainWindow):
     def _set_running(self, running: bool) -> None:
         self._running = running
         self.start_button.setEnabled(not running)
+        self.trial_button.setEnabled(not running)
         self.cancel_button.setEnabled(running)
+        self.scene_combo.setEnabled(not running)
+        self.sensor_combo.setEnabled(not running)
+        self.red_band_spin.setEnabled(not running)
+        self.nir_band_spin.setEnabled(not running)
+        self.green_band_spin.setEnabled(not running)
+        self.band_selector_btn.setEnabled(not running)
+        self.veg_index_combo.setEnabled(not running)
         self.method_combo.setEnabled(not running)
         self.ndvi_margin_spin.setEnabled(not running)
         self.nir_pct_spin.setEnabled(not running)
         self.min_pixels_spin.setEnabled(not running)
-        self.workers_spin.setEnabled(not running)
         self.input_row.setEnabled(not running)
-        self.output_row.setEnabled(not running)
+        self.output_row.setEnabled(
+            not running and not self.auto_output_chk.isChecked())
         self.auto_output_chk.setEnabled(not running)
         self.reg_chk.setEnabled(not running)
         self.shadow_chk.setEnabled(not running)
@@ -928,7 +1325,8 @@ class MainWindow(QMainWindow):
         self.green_dilation_spin.setEnabled(
             not running and self.green_chk.isChecked())
         self.preset_combo.setEnabled(not running)
-        self.table.setEnabled(not running)
+        self.save_preset_btn.setEnabled(not running)
+        self.del_preset_btn.setEnabled(not running)
 
     # ---- worker 信号槽 ----
     def _on_file_status(self, stem: str, key: str) -> None:
@@ -937,6 +1335,16 @@ class MainWindow(QMainWindow):
             self._render_row_status(row, key)
         if key == STATUS_OK and row is not None:
             self.table.selectRow(row)
+
+    def _on_file_stats(self, stem: str, stats: dict) -> None:
+        row = self._row_for_stem(stem)
+        if row is None:
+            return
+        veg = stats.get("veg_pct")
+        if veg is not None:
+            item = self.table.item(row, 2)
+            if item is not None:
+                item.setText(f"{veg:.1f}%")
 
     def _on_stage(self, stem: str, stage_key: str, detail: str) -> None:
         label = stage_label(stage_key)
@@ -953,6 +1361,7 @@ class MainWindow(QMainWindow):
 
     def _on_preview_ready(self, stem: str, preview: str, overview: str) -> None:
         self._previews[stem] = {"preview": preview, "overview": overview}
+        self._trial_pixmaps.pop(stem, None)
         if stem == self._current_stem:
             self._reload_preview()
 
@@ -968,6 +1377,9 @@ class MainWindow(QMainWindow):
             tr("status.finished", success, failed, cancelled, f"{elapsed:.0f}"))
         self._log("info", tr("log.batch_end", success, failed, cancelled,
                              f"{elapsed:.0f}"))
+        if summary.get("summary_csv"):
+            self._log("info", tr("log.summary_csv",
+                                 redact(summary["summary_csv"])))
         if summary.get("error"):
             self._log("error", redact(summary["error"]))
         if failed and not cancelled:
@@ -982,7 +1394,6 @@ class MainWindow(QMainWindow):
         self._save_config()
 
     def _on_thread_finished(self) -> None:
-        """QThread 真正结束后再释放，避免 'destroyed while running'。"""
         if self.worker is not None:
             self.worker.deleteLater()
             self.worker = None
@@ -1003,7 +1414,7 @@ class MainWindow(QMainWindow):
                f"{int(elapsed // 60):02d}:{int(elapsed % 60):02d}"))
 
     # ==================================================================
-    # 预览
+    # 预览（支持磁盘历史预览图自动回退 + 快速试算内存图）
     # ==================================================================
     def _show_preview_for_row(self, row: int) -> None:
         item = self.table.item(row, 0)
@@ -1012,17 +1423,50 @@ class MainWindow(QMainWindow):
         self._current_stem = item.text()
         self._reload_preview()
 
-    def _reload_preview(self) -> None:
+    def _find_preview_entry(self, stem: str) -> dict | None:
+        entry = self._previews.get(stem)
+        if entry:
+            return entry
+        out_dir = self._output_dir()
+        if out_dir and os.path.isdir(out_dir):
+            over = os.path.join(out_dir, f"{stem}_overview.png")
+            prev = os.path.join(out_dir, f"{stem}_preview.png")
+            if os.path.isfile(over) or os.path.isfile(prev):
+                found = {
+                    "overview": over if os.path.isfile(over) else prev,
+                    "preview": prev if os.path.isfile(prev) else over,
+                }
+                self._previews[stem] = found
+                return found
+        return None
+
+    def _reload_preview(self, prefer_trial: bool = False) -> None:
         stem = self._current_stem
         if not stem:
             return
-        entry = self._previews.get(stem)
+        kind = self.preview_combo.currentData()
+        key = "overview" if kind == "overview" else "preview"
+
+        trial = self._trial_pixmaps.get(stem)
+        entry = None if prefer_trial else self._find_preview_entry(stem)
+        if entry is None and trial is not None:
+            pix = trial.get(key)
+            if pix is not None and not pix.isNull():
+                stats = trial.get("stats") or {}
+                self.image_label.set_image(pix)
+                self.preview_title.setText(tr(
+                    "preview.trial_title", stem,
+                    stats.get("veg_pct", 0.0), stats.get("threshold", 0.0),
+                ))
+                if self.tabs is not None:
+                    self.tabs.setCurrentIndex(1)
+                return
+
         if not entry:
             self.preview_title.setText(tr("preview.not_ready", stem))
             self.image_label.clear_image(tr("preview.not_ready_hint"))
             return
-        kind = self.preview_combo.currentData()
-        path = entry.get("overview" if kind == "overview" else "preview")
+        path = entry.get(key)
         pixmap = QPixmap(path)
         if pixmap.isNull():
             self.image_label.clear_image(tr("preview.load_failed")
@@ -1038,29 +1482,28 @@ class MainWindow(QMainWindow):
     # ==================================================================
     # 日志与对话框
     # ==================================================================
-    def _render_log_line(self, level: str, text: str) -> None:
+    def _render_log_line(self, stamp: str, level: str, text: str) -> None:
         colors = (_LOG_COLORS_DARK_PANEL if self._dark
                   else _LOG_COLORS_LIGHT_PANEL)
         ts_color = _LOG_TS_DARK if self._dark else _LOG_TS_LIGHT
         color = colors.get(level, colors["info"])
-        stamp = time.strftime("%H:%M:%S")
         self.log_view.appendHtml(
             f'<span style="color:{ts_color}">[{stamp}]</span> '
             f'<span style="color:{color}">{_html_escape(redact(text))}</span>'
         )
 
     def _rerender_log(self) -> None:
-        """按当前主题重绘全部日志（切换主题时调用）。"""
         self.log_view.clear()
-        for level, text in self._log_entries:
-            self._render_log_line(level, text)
+        for stamp, level, text in self._log_entries:
+            self._render_log_line(stamp, level, text)
 
     def _log(self, level: str, text: str) -> None:
         clean = redact(text)
-        self._log_entries.append((level, clean))
+        stamp = time.strftime("%H:%M:%S")
+        self._log_entries.append((stamp, level, clean))
         if len(self._log_entries) > 3000:
             del self._log_entries[:500]
-        self._render_log_line(level, clean)
+        self._render_log_line(stamp, level, clean)
         fn = getattr(log, level if level in ("info", "warn", "error")
                      else "info")
         fn(clean)
@@ -1093,10 +1536,10 @@ class MainWindow(QMainWindow):
             tr("dlg.about_html", tr("app.brand"), __version__, COPYRIGHT))
 
     # ==================================================================
-    # 事件
+    # 事件（支持拖入文件夹或 ENVI .hdr 波长文件）
     # ==================================================================
     def _on_auto_output_toggled(self, checked: bool) -> None:
-        self.output_row.setEnabled(not checked)
+        self.output_row.setEnabled(not checked and not self._running)
 
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
@@ -1105,10 +1548,33 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event) -> None:
         for url in event.mimeData().urls():
             path = url.toLocalFile()
-            if path and os.path.isdir(path):
+            if not path:
+                continue
+            if os.path.isdir(path):
                 self.input_row.set_text(path)
                 self.refresh_file_list()
                 self._log("info", tr("log.input_switched", redact(path)))
+                break
+            if os.path.isfile(path) and path.lower().endswith(".hdr"):
+                pairs = parse_envi_hdr(path)
+                if pairs:
+                    wl_map = dict(pairs)
+                    rec = recommend_all_bands(wl_map)
+                    self._updating_sensor = True
+                    try:
+                        self._band_wavelengths = wl_map
+                        self._rededge_band = rec["rededge"]
+                        self._blue_band = rec["blue"]
+                        idx = self.sensor_combo.findData(SENSOR_CUSTOM)
+                        self.sensor_combo.setCurrentIndex(max(0, idx))
+                        self.red_band_spin.setValue(rec["red"])
+                        self.nir_band_spin.setValue(rec["nir"])
+                        self.green_band_spin.setValue(rec["green"])
+                    finally:
+                        self._updating_sensor = False
+                    self._update_band_summary()
+                    self._log("info", tr("log.hdr_loaded", len(wl_map),
+                                         rec["red"], rec["nir"], rec["green"]))
                 break
 
     def closeEvent(self, event) -> None:
@@ -1119,6 +1585,8 @@ class MainWindow(QMainWindow):
                 return
             self.worker.request_cancel()
             self.worker.wait(8000)
+        if self._trial_worker is not None:
+            self._trial_worker.wait(3000)
         self._save_config()
         self._elapsed_timer.stop()
         self._theme_timer.stop()

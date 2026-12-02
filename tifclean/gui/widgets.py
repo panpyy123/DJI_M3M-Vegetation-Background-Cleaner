@@ -1,14 +1,38 @@
-"""可复用控件：文件夹选择行、自适应缩放图片标签。"""
+"""可复用控件：文件夹选择行、自适应缩放图片标签、禁用滚轮误改过滤器。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QSizePolicy, QWidget)
+from PySide6.QtWidgets import (
+    QAbstractSpinBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QSizePolicy, QWidget,
+)
 
 from ..i18n import tr
 
-__all__ = ["FolderRow", "ImageLabel"]
+__all__ = ["FolderRow", "ImageLabel", "NoWheelFilter", "disable_wheel_on_inputs"]
+
+
+class NoWheelFilter(QObject):
+    """拦截数值框/下拉框上的鼠标滚轮事件，避免滚动页面时误聚焦或误改数值。"""
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Wheel:
+            event.ignore()
+            return True
+        return False
+
+
+def disable_wheel_on_inputs(root: QWidget) -> NoWheelFilter:
+    """为容器下所有 SpinBox / DoubleSpinBox / ComboBox 禁用滚轮改值与滚轮获焦。"""
+    flt = NoWheelFilter(root)
+    for cls in (QAbstractSpinBox, QComboBox):
+        for widget in root.findChildren(cls):
+            widget.setFocusPolicy(Qt.StrongFocus)
+            widget.installEventFilter(flt)
+    # 保存引用避免被垃圾回收
+    setattr(root, "_no_wheel_filter", flt)
+    return flt
 
 
 class FolderRow(QWidget):
@@ -82,10 +106,10 @@ class ImageLabel(QLabel):
         """按主题切换画布背景与提示文字颜色。"""
         self._dark = dark
         if dark:
-            self.setStyleSheet("background: #232a33; border-radius: 6px;")
+            self.setStyleSheet("background: #1b2027; border-radius: 5px;")
             self._hint_color = Qt.gray
         else:
-            self.setStyleSheet("background: #f1f3f5; border-radius: 6px;")
+            self.setStyleSheet("background: #f0f2f5; border-radius: 5px;")
             self._hint_color = Qt.darkGray
         self.update()
 

@@ -6,10 +6,10 @@
 - tifclean.cli              命令行入口（python -m tifclean）
 """
 
-__version__ = "1.3.3"
+__version__ = "1.5.0"
 APP_NAME = "VegExtract"
-APP_DISPLAY_NAME = "VegExtract · 多光谱植被提取"
-APP_SUBTITLE = "去土留绿 · NDVI-Otsu 自动分割"
+APP_DISPLAY_NAME = "VegExtract · 多光谱/高光谱/RGB 植被提取"
+APP_SUBTITLE = "去土留绿 · 多指数自适应植被分割"
 ORG_NAME = "VegExtract"
 AUTHOR = "Pan Yanyu"
 COPYRIGHT = "© 2026 Pan Yanyu"

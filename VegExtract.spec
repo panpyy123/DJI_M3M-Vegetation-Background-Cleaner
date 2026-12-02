@@ -25,7 +25,9 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         "tkinter", "PyQt5", "PyQt6", "IPython", "pytest",
-        # 以下仅被 rasterio.rio.* CLI 与 matplotlib 可选功能引用，GUI 不用
+        # 预览已改用纯 Pillow/NumPy 线程安全渲染，不再依赖 matplotlib
+        "matplotlib",
+        # 以下仅被 rasterio.rio.* CLI 可选功能引用，GUI 不用
         "pandas", "scipy", "numba", "llvmlite",
         "openpyxl", "lxml", "jinja2", "pyarrow",
     ],
