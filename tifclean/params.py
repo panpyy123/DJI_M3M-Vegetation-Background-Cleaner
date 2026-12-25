@@ -10,9 +10,11 @@ from .sensors import SENSOR_CUSTOM, get_sensor_preset
 
 __all__ = [
     "ProcessingParams",
+    "METHOD_AUTO_SCENE",
     "METHOD_STANDARD_OTSU",
     "METHOD_TIF_FILE111",
     "METHOD_ADAPTIVE",
+    "METHOD_MANUAL",
     "METHOD_LABELS",
     "INDEX_NDVI",
     "INDEX_OSAVI",
@@ -23,13 +25,17 @@ __all__ = [
     "BOUNDS",
 ]
 
+METHOD_AUTO_SCENE = "auto_scene"
 METHOD_STANDARD_OTSU = "standard"
 METHOD_TIF_FILE111 = METHOD_STANDARD_OTSU  # 兼容旧引用
 METHOD_ADAPTIVE = "adaptive"
+METHOD_MANUAL = "manual"
 
 METHOD_LABELS = {
+    METHOD_AUTO_SCENE: "智能场景识别（逐图自动适配）",
     METHOD_STANDARD_OTSU: "标准 Otsu（指数 Otsu + 固定 NIR 百分位）",
     METHOD_ADAPTIVE: "自适应（高冠层保护）",
+    METHOD_MANUAL: "手动固定阈值（直接指定指数下限）",
 }
 
 INDEX_NDVI = "ndvi"
@@ -47,6 +53,7 @@ _LEGACY_METHOD_KEYS = {"tif_file111": METHOD_STANDARD_OTSU}
 # 数值范围（与 GUI 控件范围保持一致）
 BOUNDS = {
     "ndvi_margin": (-0.2, 0.5),
+    "manual_threshold": (-0.5, 0.9),
     "nir_pct": (0.0, 50.0),
     "min_veg_pixels": (0, 10_000_000),
     "max_shift_pixels": (0.1, 64.0),
@@ -96,6 +103,9 @@ class ProcessingParams:
     nir_pct: float = 15.0              # NIR 暗尾百分位（0 表示关闭 NIR 下限）
     min_veg_pixels: int = 50           # 最小植被连通域像素数（0 关闭过滤）
     use_standard_otsu: bool = True     # 主掩膜是否使用标准 Otsu 方法
+    auto_scene: bool = False           # 是否逐图自动场景识别（默认 False 保持兼容，GUI 新配置默认开启）
+    use_manual_threshold: bool = False # 是否直接使用手动固定阈值
+    manual_threshold: float = 0.25     # 手动固定阈值（仅 use_manual_threshold=True 时生效）
     veg_index: str = INDEX_NDVI        # 分割植被指数：ndvi / osavi / ndre / gndvi / exg
     enable_band_registration: bool = False  # 是否自动配准 Red→NIR
     max_shift_pixels: float = 8.0      # 配准允许的最大波段偏移（像素）
@@ -104,6 +114,7 @@ class ProcessingParams:
     enable_green_artifact_removal: bool = False  # 是否清除绿色彩边/阴影污染
     green_excess_threshold: float = 0.02   # 强力清除阈值（越小删得越彻底）
     green_mask_dilation: int = 3       # 绿色异常区域向外扩张像素
+    enable_canopy_structure_filter: bool = False  # 冠层纹理保苗去草（保黄化高冠层，去平地杂草/裸土）
     save_visuals: bool = True          # 是否生成 PNG 预览图与概览图
     transparent_background: bool = True  # 清理后的地面背景设为透明（NoData / Alpha 透明通道）
 
@@ -139,6 +150,8 @@ class ProcessingParams:
                 raise ValueError(f"{name} 必须在 {lo}~{hi} 之间")
 
         _check_number(self.ndvi_margin, "ndvi_margin", *BOUNDS["ndvi_margin"])
+        _check_number(self.manual_threshold, "manual_threshold",
+                      *BOUNDS["manual_threshold"])
         _check_number(self.nir_pct, "nir_pct", *BOUNDS["nir_pct"])
         _check_int(self.min_veg_pixels, "min_veg_pixels",
                    *BOUNDS["min_veg_pixels"])
@@ -160,7 +173,16 @@ class ProcessingParams:
         _check_int(self.rededge_band, "rededge_band", *BOUNDS["rededge_band"])
         _check_int(self.blue_band, "blue_band", *BOUNDS["blue_band"])
 
-        if self.veg_index in (INDEX_NDVI, INDEX_OSAVI):
+        if self.auto_scene:
+            if self.veg_index == INDEX_EXG:
+                if self.blue_band < 1:
+                    raise ValueError("使用 ExG（可见光 RGB）指数需要配置有效的 Blue 波段（>=1）")
+                if len({self.red_band, self.green_band, self.blue_band}) < 3:
+                    raise ValueError("ExG 指数的 Red / Green / Blue 必须为三个不同波段")
+            else:
+                if self.red_band == self.nir_band:
+                    raise ValueError("red_band 与 nir_band 不能为同一个波段")
+        elif self.veg_index in (INDEX_NDVI, INDEX_OSAVI):
             if self.red_band == self.nir_band:
                 raise ValueError("red_band 与 nir_band 不能为同一个波段")
         elif self.veg_index == INDEX_NDRE:
@@ -190,6 +212,10 @@ class ProcessingParams:
     @property
     def method(self) -> str:
         """主掩膜方法标识（用于 GUI/CLI/预设）。"""
+        if self.auto_scene:
+            return METHOD_AUTO_SCENE
+        if self.use_manual_threshold:
+            return METHOD_MANUAL
         return (METHOD_STANDARD_OTSU if self.use_standard_otsu
                 else METHOD_ADAPTIVE)
 
@@ -197,7 +223,20 @@ class ProcessingParams:
         method = _LEGACY_METHOD_KEYS.get(method, method)
         if method not in METHOD_LABELS:
             raise ValueError(f"未知掩膜方法: {method!r}")
-        self.use_standard_otsu = (method == METHOD_STANDARD_OTSU)
+        if method == METHOD_AUTO_SCENE:
+            self.auto_scene = True
+            self.use_manual_threshold = False
+        elif method == METHOD_MANUAL:
+            self.auto_scene = False
+            self.use_manual_threshold = True
+        elif method == METHOD_STANDARD_OTSU:
+            self.auto_scene = False
+            self.use_manual_threshold = False
+            self.use_standard_otsu = True
+        else:
+            self.auto_scene = False
+            self.use_manual_threshold = False
+            self.use_standard_otsu = False
 
     def apply_sensor_preset(self, preset_key: str) -> None:
         """应用内置传感器预设（同步更新 Red/NIR/Green/RedEdge/Blue 波段）。"""

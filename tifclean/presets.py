@@ -19,11 +19,14 @@ from .sensors import get_sensor_preset
 
 __all__ = [
     "ScenarioPreset",
+    "SCENARIO_AUTO",
     "BUILTIN_SCENARIOS",
     "SCENARIO_ORDER",
     "get_scenario",
     "apply_scenario",
 ]
+
+SCENARIO_AUTO = "auto"
 
 
 @dataclass(frozen=True)
@@ -36,15 +39,39 @@ class ScenarioPreset:
     ndvi_margin: float
     nir_pct: float
     min_veg_pixels: int
+    auto_scene: bool = False
     enable_band_registration: bool = False
     enable_shadow_recovery: bool = False
     shadow_recovery_pixels: int = 3
     enable_green_artifact_removal: bool = False
     green_excess_threshold: float = 0.02
     green_mask_dilation: int = 3
+    enable_canopy_structure_filter: bool = False
 
 
 _SCENARIO_LIST: Tuple[ScenarioPreset, ...] = (
+    ScenarioPreset(
+        key=SCENARIO_AUTO,
+        label_key="scene.auto",
+        desc_key="scene.auto.desc",
+        veg_index=INDEX_NDVI,
+        use_standard_otsu=False,
+        ndvi_margin=0.05,
+        nir_pct=15.0,
+        min_veg_pixels=50,
+        auto_scene=True,
+    ),
+    ScenarioPreset(
+        key="mature_row_crop",
+        label_key="scene.mature_row_crop",
+        desc_key="scene.mature_row_crop.desc",
+        veg_index=INDEX_GNDVI,
+        use_standard_otsu=False,
+        ndvi_margin=0.05,
+        nir_pct=0.0,
+        min_veg_pixels=50,
+        enable_canopy_structure_filter=True,
+    ),
     ScenarioPreset(
         key="general",
         label_key="scene.general",
@@ -163,6 +190,7 @@ def apply_scenario(base: ProcessingParams, key: str) -> ProcessingParams:
         out.nir_pct = 0.0
         out.enable_band_registration = False
         out.enable_green_artifact_removal = False
+        out.enable_canopy_structure_filter = False
     else:
         chosen_index = sc.veg_index
         if chosen_index == INDEX_NDRE and out.rededge_band < 1:
@@ -171,7 +199,10 @@ def apply_scenario(base: ProcessingParams, key: str) -> ProcessingParams:
         out.nir_pct = sc.nir_pct
         out.enable_band_registration = sc.enable_band_registration
         out.enable_green_artifact_removal = sc.enable_green_artifact_removal
+        out.enable_canopy_structure_filter = sc.enable_canopy_structure_filter
 
+    out.auto_scene = sc.auto_scene
+    out.use_manual_threshold = False
     out.use_standard_otsu = sc.use_standard_otsu
     out.ndvi_margin = sc.ndvi_margin
     out.min_veg_pixels = sc.min_veg_pixels

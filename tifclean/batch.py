@@ -215,7 +215,7 @@ def _write_summary_csv(output_dir: str, stats_rows: list,
         return None
     csv_path = os.path.join(output_dir, "vegextract_summary.csv")
     fieldnames = [
-        "file", "veg_index", "band_count", "red_band", "nir_band",
+        "file", "detected_scene", "veg_index", "band_count", "red_band", "nir_band",
         "green_band", "rededge_band", "blue_band",
         "veg_pct", "ndvi_otsu", "ndvi_threshold", "nir_floor",
         "elapsed", "method", "sensor_preset", "output_file",
@@ -227,6 +227,7 @@ def _write_summary_csv(output_dir: str, stats_rows: list,
             for row in stats_rows:
                 writer.writerow({
                     "file": row.get("file", ""),
+                    "detected_scene": row.get("detected_scene", ""),
                     "veg_index": row.get("veg_index", params.veg_index),
                     "band_count": row.get("band_count", ""),
                     "red_band": row.get("red_band", ""),
@@ -335,22 +336,49 @@ def run_batch(tif_files: Iterable[str],
     return summary
 
 
+def _is_supported_raster(path: str, low_name: str) -> bool:
+    if low_name.endswith(SUPPORTED_TIFF_EXTS):
+        return True
+    if low_name.endswith(SUPPORTED_ENVI_EXTS) and find_sidecar_hdr(path):
+        return True
+    return False
+
+
 def batch_files_in_dir(input_dir: str, exclude_cleaned: bool = True):
-    """列出目录中待处理的多光谱/高光谱影像文件（排除 *_cleaned 输出）。
+    """列出目录中待处理的多光谱/高光谱影像文件。
+
+    排除策略（exclude_cleaned=True）：
+    - 若目录中存在 vegextract_summary.csv，视为本工具输出目录，跳过 *_cleaned 输出；
+    - 否则仅跳过与同目录源文件配对的 <stem>_cleaned 输出及 *_cleaned_cleaned 二次输出，
+      保留独立存在的用户原始输入文件（例如单独放入目录的 N_R6_cleaned.tif）。
 
     支持：
     - GeoTIFF: .tif, .tiff
     - ENVI 高光谱: .bsq, .bil, .bip, .img, .dat（要求同目录存在伴随 .hdr）
     """
     names = sorted(os.listdir(input_dir))
+    is_output_dir = any(n.lower() == "vegextract_summary.csv" for n in names)
+
+    candidates = []
+    source_stems: set[str] = set()
     for name in names:
-        low = name.lower()
-        if exclude_cleaned and "_cleaned" in low:
-            continue
         path = os.path.join(input_dir, name)
         if not os.path.isfile(path):
             continue
-        if low.endswith(SUPPORTED_TIFF_EXTS):
-            yield path
-        elif low.endswith(SUPPORTED_ENVI_EXTS) and find_sidecar_hdr(path):
-            yield path
+        low = name.lower()
+        if not _is_supported_raster(path, low):
+            continue
+        stem_low = os.path.splitext(name)[0].lower()
+        candidates.append((name, low, stem_low, path))
+        if not stem_low.endswith("_cleaned"):
+            source_stems.add(stem_low)
+
+    for _name, low, stem_low, path in candidates:
+        if exclude_cleaned and "_cleaned" in low:
+            if is_output_dir or "_cleaned_cleaned" in low:
+                continue
+            if stem_low.endswith("_cleaned"):
+                orig_stem = stem_low[:-len("_cleaned")]
+                if orig_stem in source_stems:
+                    continue
+        yield path

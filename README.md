@@ -18,22 +18,25 @@ VegExtract turns raw farmland orthomosaics into soil-free GeoTIFFs with embedded
 
 1. Go to [**Releases**](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/releases) and download the latest `VegExtract-v*-win64.zip`.
 2. Extract the ZIP anywhere on Windows 10/11 (64-bit) and double-click **`VegExtract.exe`**.
-3. Pick your **Input Folder** → select your **Camera / Sensor** → pick a **Photo Condition Preset** → click **Quick Trial** (1s preview) or **Start**!
+3. Pick your **Input Folder** → select your **Camera / Sensor** → click **Quick Trial** (1s preview) or **Start**! (**Smart Scene Recognition** is enabled by default and adapts each image automatically.)
 
 ---
 
 ## Key Features
 
+- **Automatic Per-Image Scene Recognition (v1.6.0 Default)** — diagnoses each image's histogram (`full_canopy`, `mature_row_crop`, `yellowing_mature`, `seedling`, `wet_dark_soil`, `strong_shadow`, `green_fringe`, `general`, or `rgb_auto`) and applies **soil-anchored truncated Otsu** thresholding so surrounding high-NDVI trees/weeds never drag the threshold up and wipe out experimental crop plots. For mature/lodged mixed fields (`mature_row_crop`), it applies **pixel-native multispectral (incl. RedEdge) shadow-outline and weed removal** that preserves yellowing, green, and R6 lodged crops without morphological distortion. Also supports **Manual Fixed Threshold** mode when you want an exact index cutoff.
 - **5 Vegetation Indices** — choose the best index for any crop stage or camera:
   - **NDVI** (`Red + NIR`) — balanced default for general farmland
   - **OSAVI** (`Red + NIR`, scale-adaptive) — suppresses soil background in sparse **seedling** fields
   - **NDRE** (`RedEdge + NIR`) — prevents saturation in **dense closed canopies**
   - **GNDVI** (`Green + NIR`) — robust for **yellowing leaves** or red-soil backgrounds
   - **ExG** (`2G - R - B`, no NIR needed) — works on **standard 3-band RGB drones** (Mavic 3 / Mini / P4R)
-- **8 Photo-Condition Quick Presets** — pick purely by how your photos look without overwriting your selected camera, and process different photos in the same folder with different presets using per-file checkboxes + **Select All** / **Select Unprocessed**:
+- **10 Presets (1 Auto + 9 Manual Photo-Condition Presets)** — pick purely by how your photos look without overwriting your selected camera, and process different photos in the same folder with different presets using per-file checkboxes + **Select All** / **Select Unprocessed**:
 
 | Photo Condition | Preset | Strategy |
 |-----------------|--------|----------|
+| Mixed batch / beginner default | **Smart Scene Recognition (Auto)** | Per-image diagnosis + soil-anchored Otsu + smart NIR floor |
+| Mature / lodged crop with weeds & shadows | **Mature / Lodged Crop** | Pixel-native multispectral (incl. RedEdge) + local-brightness shadow-rim removal & weed suppression (keeps yellowing, green & R6 lodged canopy without distortion) |
 | Typical sunny farmland | **General Farmland** | `NDVI`, Standard Otsu (`margin=0.07`, `NIR=18%`) |
 | Heavy furrow / shadow soil left over | **Deep Soil Removal** | `OSAVI`, Strict (`margin=0.14`, `NIR=32%`, `min_px=150`) + Green Artifact Clean |
 | Sparse seedlings / mostly soil | **Seedling / Bare Soil** | `OSAVI`, Standard Otsu (`margin=0.10`, `NIR=24%`) |
@@ -61,7 +64,7 @@ Saved automatically to `<input folder>\tif_clean`:
 
 1. **`<name>_cleaned.tif`** — Soil-removed GeoTIFF matching input bit depth & band count, with wavelength metadata and embedded internal TIFF mask.
 2. **`<name>_overview.png` & `<name>_preview.png`** — Fast 3-panel diagnostic overview (`Index / Mask / Result`) and grayscale preview.
-3. **`vegextract_summary.csv`** — Per-file vegetation coverage (%), index, Otsu threshold, NIR floor, bands, and elapsed time.
+3. **`vegextract_summary.csv`** — Per-file detected scene, vegetation coverage (%), index, Otsu threshold, NIR floor, bands, and elapsed time.
 
 ---
 
@@ -73,7 +76,7 @@ If VegExtract helps your research, please consider starring the repository and c
 @software{pan_vegextract_2026,
   author  = {Pan, Yanyu},
   title   = {VegExtract: Multi/Hyperspectral and RGB Vegetation Extraction Tool},
-  version = {1.5.2},
+  version = {1.6.0},
   year    = {2026},
   license = {MIT},
   url     = {https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner}

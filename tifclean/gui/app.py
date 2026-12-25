@@ -28,14 +28,17 @@ def _neutralize_shiboken_feature_loader() -> None:
 
 def _selftest_batch(argv) -> int:
     """对输入目录执行一次真实批量处理（打包产物验证用），退出码 0/1。"""
+    import logging
     import time
 
-    from ..batch import batch_files_in_dir, run_batch
+    from ..batch import batch_files_in_dir, build_unique_stems, run_batch
     from ..config import setup_logging
     from ..params import ProcessingParams
+    from ..presets import SCENARIO_AUTO, apply_scenario
     from ..preview import generate_preview_from_cleaned
 
     setup_logging()
+    log = logging.getLogger(__name__)
     try:
         flag_idx = argv.index("--selftest-batch")
         input_dir = os.path.abspath(argv[flag_idx + 1])
@@ -45,28 +48,56 @@ def _selftest_batch(argv) -> int:
 
     files = list(batch_files_in_dir(input_dir))
     if not files:
-        print(f"SELFTEST no tif files in {input_dir}")
+        msg = f"SELFTEST no tif files in {input_dir}"
+        log.error(msg)
+        print(msg)
         return 3
 
     t0 = time.time()
-    params = ProcessingParams(save_visuals=True)
+    if "--standard" in argv:
+        params = ProcessingParams(save_visuals=True)
+    else:
+        params = apply_scenario(ProcessingParams(save_visuals=True), SCENARIO_AUTO)
     events = []
-    summary = run_batch(files, output_dir, params, workers=2,
+    stats_by_stem: dict[str, dict] = {}
+    summary = run_batch(files, output_dir, params, workers=None,
                         progress_cb=events.append)
     for ev in events:
-        if ev.get("type") == "file_done" and not ev.get("ok") \
-                and ev.get("error"):
-            print(f"SELFTEST error [{ev.get('file')}]:\n{ev['error']}")
+        if ev.get("type") == "file_done":
+            if ev.get("ok") and ev.get("stats"):
+                stats_by_stem[ev.get("file", "")] = ev["stats"]
+            elif not ev.get("ok") and ev.get("error"):
+                msg = f"SELFTEST error [{ev.get('file')}]:\n{ev['error']}"
+                log.error(msg)
+                print(msg)
         elif ev.get("type") == "log":
-            print(f"SELFTEST log [{ev.get('level')}]: {ev.get('text')}")
+            msg = f"SELFTEST log [{ev.get('level')}]: {ev.get('text')}"
+            log.info(msg)
+            print(msg)
     if summary["success"]:
-        stem = os.path.splitext(os.path.basename(files[0]))[0]
-        cleaned = os.path.join(output_dir, f"{stem}_cleaned.tif")
-        try:
-            generate_preview_from_cleaned(cleaned, files[0], output_dir)
-        except Exception as exc:  # 预览失败不影响核心自检
-            print(f"preview failed: {exc}")
-    print(f"SELFTEST summary={summary} elapsed={time.time() - t0:.1f}s")
+        for stem, ipath in build_unique_stems(files):
+            cleaned = os.path.join(output_dir, f"{stem}_cleaned.tif")
+            if not os.path.isfile(cleaned):
+                continue
+            st = stats_by_stem.get(stem) or {}
+            try:
+                generate_preview_from_cleaned(
+                    cleaned, ipath, output_dir,
+                    red_band=params.red_band,
+                    nir_band=params.nir_band,
+                    green_band=params.green_band,
+                    rededge_band=params.rededge_band,
+                    blue_band=params.blue_band,
+                    veg_index=st.get("veg_index", params.veg_index),
+                    ndvi_thresh=st.get("ndvi_threshold"),
+                    transparent_background=params.transparent_background,
+                )
+            except Exception as exc:  # 预览失败不影响核心自检
+                log.warning("preview failed [%s]: %s", stem, exc)
+                print(f"preview failed [{stem}]: {exc}")
+    msg = f"SELFTEST summary={summary} elapsed={time.time() - t0:.1f}s"
+    log.info(msg)
+    print(msg)
     return 0 if summary["success"] and not summary["failed"] else 1
 
 

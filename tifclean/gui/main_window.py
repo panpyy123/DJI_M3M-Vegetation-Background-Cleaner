@@ -26,12 +26,14 @@ from PySide6.QtWidgets import (
 from .. import COPYRIGHT, __version__
 from ..batch import batch_files_in_dir, build_unique_stems
 from ..config import AppConfig
-from ..i18n import (LANG_LABELS, SUPPORTED, get_language, index_label,
-                    method_label, perf_label, set_language, stage_label, tr)
+from ..i18n import (LANG_LABELS, SUPPORTED, detected_scene_label, get_language,
+                    index_label, method_label, perf_label, set_language,
+                    stage_label, tr)
 from ..params import (INDEX_EXG, INDEX_NDVI, METHOD_ADAPTIVE,
-                      METHOD_STANDARD_OTSU, VEG_INDICES, ProcessingParams)
+                      METHOD_AUTO_SCENE, METHOD_MANUAL, METHOD_STANDARD_OTSU,
+                      VEG_INDICES, ProcessingParams)
 from ..performance import (PERF_AUTO, detect_hardware, resolve_auto_tuning)
-from ..presets import SCENARIO_ORDER, apply_scenario, get_scenario
+from ..presets import SCENARIO_AUTO, SCENARIO_ORDER, apply_scenario, get_scenario
 from ..privacy import redact
 from ..sensors import (SENSOR_CUSTOM, SENSOR_ORDER, format_band_wavelength,
                        get_sensor_preset, parse_envi_hdr, recommend_all_bands)
@@ -496,32 +498,48 @@ class MainWindow(QMainWindow):
             QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.method_combo.setMinimumContentsLength(10)
         self.method_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.method_combo.addItem("", METHOD_AUTO_SCENE)
         self.method_combo.addItem("", METHOD_STANDARD_OTSU)
         self.method_combo.addItem("", METHOD_ADAPTIVE)
+        self.method_combo.addItem("", METHOD_MANUAL)
+        self.method_combo.currentIndexChanged.connect(self._on_method_changed)
         grid.addWidget(self.method_combo, 1, 1)
 
-        self.label_ndvi = _add_label(2, "tip.ndvi_margin")
+        self.label_manual_thr = _add_label(2, "tip.manual_threshold")
+        self.manual_threshold_spin = QDoubleSpinBox()
+        self.manual_threshold_spin.setRange(-0.5, 0.9)
+        self.manual_threshold_spin.setDecimals(3)
+        self.manual_threshold_spin.setSingleStep(0.02)
+        self.manual_threshold_spin.setValue(0.25)
+        grid.addWidget(self.manual_threshold_spin, 2, 1)
+
+        self.label_ndvi = _add_label(3, "tip.ndvi_margin")
         self.ndvi_margin_spin = QDoubleSpinBox()
         self.ndvi_margin_spin.setRange(-0.2, 0.5)
         self.ndvi_margin_spin.setDecimals(3)
         self.ndvi_margin_spin.setSingleStep(0.01)
         self.ndvi_margin_spin.setValue(0.05)
-        grid.addWidget(self.ndvi_margin_spin, 2, 1)
+        grid.addWidget(self.ndvi_margin_spin, 3, 1)
 
-        self.label_nir = _add_label(3, "tip.nir_pct")
+        self.label_nir = _add_label(4, "tip.nir_pct")
         self.nir_pct_spin = QDoubleSpinBox()
         self.nir_pct_spin.setRange(0, 50)
         self.nir_pct_spin.setDecimals(1)
         self.nir_pct_spin.setSingleStep(1.0)
         self.nir_pct_spin.setValue(15)
-        grid.addWidget(self.nir_pct_spin, 3, 1)
+        grid.addWidget(self.nir_pct_spin, 4, 1)
 
-        self.label_minpx = _add_label(4, "tip.min_pixels")
+        self.label_minpx = _add_label(5, "tip.min_pixels")
         self.min_pixels_spin = QSpinBox()
         self.min_pixels_spin.setRange(0, 10_000_000)
         self.min_pixels_spin.setSingleStep(10)
         self.min_pixels_spin.setValue(50)
-        grid.addWidget(self.min_pixels_spin, 4, 1)
+        grid.addWidget(self.min_pixels_spin, 5, 1)
+
+        self.auto_managed_label = QLabel()
+        self.auto_managed_label.setObjectName("hintLabel")
+        self.auto_managed_label.setWordWrap(True)
+        grid.addWidget(self.auto_managed_label, 6, 0, 1, 2)
         layout.addWidget(self.basic_group)
 
         # ---- 高级选项 ----
@@ -577,6 +595,8 @@ class MainWindow(QMainWindow):
         self.green_chk.toggled.connect(self.green_dilation_spin.setEnabled)
         self.green_threshold_spin.setEnabled(False)
         self.green_dilation_spin.setEnabled(False)
+        self.canopy_structure_chk = QCheckBox()
+        agrid.addWidget(self.canopy_structure_chk, 3, 0, 1, 2)
         layout.addWidget(self.advanced_group)
 
         # ---- 输出选项 ----
@@ -721,7 +741,7 @@ class MainWindow(QMainWindow):
             self._updating_scene = False
         cur_sc = get_scenario(self.scene_combo.currentData() or "")
         self.scene_desc_label.setText(
-            tr(cur_sc.desc_key) if cur_sc is not None else tr("scene.general.desc")
+            tr(cur_sc.desc_key) if cur_sc is not None else tr("scene.auto.desc")
         )
 
         # 传感器与波段区
@@ -758,6 +778,10 @@ class MainWindow(QMainWindow):
 
         self.label_method.setText(tr("param.method"))
         self.label_method.setToolTip(tr("tip.method"))
+        self.label_manual_thr.setText(tr("param.manual_threshold"))
+        self.label_manual_thr.setToolTip(tr("tip.manual_threshold"))
+        self.manual_threshold_spin.setToolTip(tr("tip.manual_threshold"))
+        self.auto_managed_label.setText(tr("auto.managed_hint"))
         self.label_ndvi.setText(tr("param.ndvi_margin"))
         self.label_ndvi.setToolTip(tr("tip.ndvi_margin"))
         self.label_nir.setText(tr("param.nir_pct"))
@@ -785,6 +809,8 @@ class MainWindow(QMainWindow):
         self.green_dilation_spin.setPrefix(tr("adv.dilation_prefix"))
         self.green_dilation_spin.setSuffix(tr("unit.pixels"))
         self.green_dilation_spin.setToolTip(tr("tip.green_dil"))
+        self.canopy_structure_chk.setText(tr("adv.canopy_structure"))
+        self.canopy_structure_chk.setToolTip(tr("tip.canopy_structure"))
 
         self.transparent_chk.setText(tr("out.transparent"))
         self.transparent_chk.setToolTip(tr("tip.transparent"))
@@ -818,6 +844,45 @@ class MainWindow(QMainWindow):
     # ==================================================================
     # 快速场景预设 & 传感器与波段交互
     # ==================================================================
+    def _update_method_controls(self) -> None:
+        method = self.method_combo.currentData() or METHOD_STANDARD_OTSU
+        is_auto = (method == METHOD_AUTO_SCENE)
+        is_manual = (method == METHOD_MANUAL)
+        enabled = not self._running
+        self.auto_managed_label.setVisible(is_auto)
+        self.veg_index_combo.setEnabled(enabled and not is_auto)
+        self.manual_threshold_spin.setEnabled(enabled and is_manual)
+        self.ndvi_margin_spin.setEnabled(enabled and not is_auto and not is_manual)
+        self.nir_pct_spin.setEnabled(enabled and not is_auto)
+        self.min_pixels_spin.setEnabled(enabled and not is_auto)
+        self.reg_chk.setEnabled(enabled and not is_auto)
+        self.shadow_chk.setEnabled(enabled and not is_auto)
+        self.green_chk.setEnabled(enabled and not is_auto)
+        self.canopy_structure_chk.setEnabled(enabled and not is_auto)
+        self.max_shift_spin.setEnabled(
+            enabled and not is_auto and self.reg_chk.isChecked())
+        self.shadow_spin.setEnabled(
+            enabled and not is_auto and self.shadow_chk.isChecked())
+        self.green_threshold_spin.setEnabled(
+            enabled and not is_auto and self.green_chk.isChecked())
+        self.green_dilation_spin.setEnabled(
+            enabled and not is_auto and self.green_chk.isChecked())
+
+    def _on_method_changed(self, _index: int) -> None:
+        method = self.method_combo.currentData() or METHOD_STANDARD_OTSU
+        self._updating_scene = True
+        try:
+            if method == METHOD_AUTO_SCENE:
+                auto_idx = self.scene_combo.findData(SCENARIO_AUTO)
+                if auto_idx >= 0:
+                    self.scene_combo.setCurrentIndex(auto_idx)
+                self.scene_desc_label.setText(tr("scene.auto.desc"))
+            elif self.scene_combo.currentData() == SCENARIO_AUTO:
+                self.scene_combo.setCurrentIndex(0)
+        finally:
+            self._updating_scene = False
+        self._update_method_controls()
+
     def _on_scene_selected(self, index: int) -> None:
         if self._updating_scene:
             return
@@ -982,7 +1047,11 @@ class MainWindow(QMainWindow):
             self.output_row.set_text(data["last_output_dir"])
         self.auto_output_chk.setChecked(bool(data.get("auto_output", True)))
         self._on_auto_output_toggled(self.auto_output_chk.isChecked())
-        self.apply_params(self.config.params)
+        saved_params = data.get("params") or {}
+        loaded_params = self.config.params
+        if "auto_scene" not in saved_params:
+            loaded_params = apply_scenario(loaded_params, SCENARIO_AUTO)
+        self.apply_params(loaded_params)
         self._reload_preset_combo()
         pref = self._theme_pref
         for code, action in self.theme_actions.items():
@@ -1015,6 +1084,7 @@ class MainWindow(QMainWindow):
     def collect_params(self) -> ProcessingParams:
         params = ProcessingParams(
             ndvi_margin=self.ndvi_margin_spin.value(),
+            manual_threshold=self.manual_threshold_spin.value(),
             nir_pct=self.nir_pct_spin.value(),
             min_veg_pixels=self.min_pixels_spin.value(),
             veg_index=self.veg_index_combo.currentData() or INDEX_NDVI,
@@ -1025,6 +1095,7 @@ class MainWindow(QMainWindow):
             enable_green_artifact_removal=self.green_chk.isChecked(),
             green_excess_threshold=self.green_threshold_spin.value(),
             green_mask_dilation=self.green_dilation_spin.value(),
+            enable_canopy_structure_filter=self.canopy_structure_chk.isChecked(),
             save_visuals=self.visuals_chk.isChecked(),
             transparent_background=self.transparent_chk.isChecked(),
             sensor_preset=self.sensor_combo.currentData() or SENSOR_CUSTOM,
@@ -1058,8 +1129,13 @@ class MainWindow(QMainWindow):
 
         vidx = self.veg_index_combo.findData(params.veg_index)
         self.veg_index_combo.setCurrentIndex(max(0, vidx))
-        self.method_combo.setCurrentIndex(
-            max(0, self.method_combo.findData(params.method)))
+        self.method_combo.blockSignals(True)
+        try:
+            self.method_combo.setCurrentIndex(
+                max(0, self.method_combo.findData(params.method)))
+        finally:
+            self.method_combo.blockSignals(False)
+        self.manual_threshold_spin.setValue(params.manual_threshold)
         self.ndvi_margin_spin.setValue(params.ndvi_margin)
         self.nir_pct_spin.setValue(params.nir_pct)
         self.min_pixels_spin.setValue(params.min_veg_pixels)
@@ -1070,8 +1146,21 @@ class MainWindow(QMainWindow):
         self.green_chk.setChecked(params.enable_green_artifact_removal)
         self.green_threshold_spin.setValue(params.green_excess_threshold)
         self.green_dilation_spin.setValue(params.green_mask_dilation)
+        self.canopy_structure_chk.setChecked(params.enable_canopy_structure_filter)
         self.visuals_chk.setChecked(params.save_visuals)
         self.transparent_chk.setChecked(params.transparent_background)
+        self._updating_scene = True
+        try:
+            if params.auto_scene:
+                auto_idx = self.scene_combo.findData(SCENARIO_AUTO)
+                if auto_idx >= 0:
+                    self.scene_combo.setCurrentIndex(auto_idx)
+                self.scene_desc_label.setText(tr("scene.auto.desc"))
+            elif self.scene_combo.currentData() == SCENARIO_AUTO:
+                self.scene_combo.setCurrentIndex(0)
+        finally:
+            self._updating_scene = False
+        self._update_method_controls()
 
     def _reload_preset_combo(self) -> None:
         self.preset_combo.blockSignals(True)
@@ -1298,12 +1387,24 @@ class MainWindow(QMainWindow):
         }
         self._current_stem = stem
         self._reload_preview(prefer_trial=True)
-        self._log("info", tr(
-            "log.trial_done", stem,
-            stats.get("veg_pct", 0.0),
-            stats.get("threshold", 0.0),
-            stats.get("scale", 1.0),
-        ))
+        sc_key = stats.get("detected_scene", "")
+        idx_name = (stats.get("veg_index") or "ndvi").upper()
+        if sc_key:
+            self._log("info", tr(
+                "log.trial_done_scene", stem,
+                detected_scene_label(sc_key),
+                stats.get("veg_pct", 0.0),
+                idx_name,
+                stats.get("threshold", 0.0),
+                stats.get("scale", 1.0),
+            ))
+        else:
+            self._log("info", tr(
+                "log.trial_done", stem,
+                stats.get("veg_pct", 0.0),
+                stats.get("threshold", 0.0),
+                stats.get("scale", 1.0),
+            ))
         self.status_label.setText(tr("status.ready"))
 
     def _on_trial_failed(self, stem: str, err: str) -> None:
@@ -1434,6 +1535,7 @@ class MainWindow(QMainWindow):
         self.reg_chk.setEnabled(not running)
         self.shadow_chk.setEnabled(not running)
         self.green_chk.setEnabled(not running)
+        self.canopy_structure_chk.setEnabled(not running)
         self.transparent_chk.setEnabled(not running)
         self.visuals_chk.setEnabled(not running)
         self.max_shift_spin.setEnabled(not running and self.reg_chk.isChecked())
@@ -1445,6 +1547,7 @@ class MainWindow(QMainWindow):
         self.preset_combo.setEnabled(not running)
         self.save_preset_btn.setEnabled(not running)
         self.del_preset_btn.setEnabled(not running)
+        self._update_method_controls()
 
     # ---- worker 信号槽 ----
     def _on_file_status(self, stem: str, key: str) -> None:
@@ -1471,8 +1574,13 @@ class MainWindow(QMainWindow):
         veg = stats.get("veg_pct")
         idx_name = (stats.get("veg_index") or "ndvi").upper()
         thresh = stats.get("ndvi_threshold")
-        tip = (f"{idx_name}>{thresh:.3f} | 植被 {veg:.1f}%"
-               if (veg is not None and thresh is not None) else "")
+        sc_key = stats.get("detected_scene", "")
+        sc_lbl = detected_scene_label(sc_key) if sc_key else ""
+        if veg is not None and thresh is not None:
+            core_tip = f"{idx_name}>{thresh:.3f} | 植被 {veg:.1f}%"
+            tip = f"{sc_lbl} | {core_tip}" if sc_lbl else core_tip
+        else:
+            tip = ""
         if veg is not None:
             item = self.table.item(row, 2)
             if item is not None:
@@ -1591,10 +1699,21 @@ class MainWindow(QMainWindow):
             if pix is not None and not pix.isNull():
                 stats = trial.get("stats") or {}
                 self.image_label.set_image(pix)
-                self.preview_title.setText(tr(
-                    "preview.trial_title", stem,
-                    stats.get("veg_pct", 0.0), stats.get("threshold", 0.0),
-                ))
+                sc_key = stats.get("detected_scene", "")
+                idx_name = (stats.get("veg_index") or "ndvi").upper()
+                if sc_key:
+                    self.preview_title.setText(tr(
+                        "preview.trial_title_scene", stem,
+                        detected_scene_label(sc_key),
+                        stats.get("veg_pct", 0.0),
+                        idx_name,
+                        stats.get("threshold", 0.0),
+                    ))
+                else:
+                    self.preview_title.setText(tr(
+                        "preview.trial_title", stem,
+                        stats.get("veg_pct", 0.0), stats.get("threshold", 0.0),
+                    ))
                 if self.tabs is not None:
                     self.tabs.setCurrentIndex(1)
                 return

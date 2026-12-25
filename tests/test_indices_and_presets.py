@@ -125,15 +125,24 @@ def test_rgb_3band_drone_with_generic_rgb_sensor(tmp_path):
 
 
 def test_all_builtin_scenarios_valid_and_preserve_sensor():
-    assert len(SCENARIO_ORDER) == 8
+    assert len(SCENARIO_ORDER) == 10
+    assert SCENARIO_ORDER[0] == "auto"
+    assert "mature_row_crop" in BUILTIN_SCENARIOS
+    assert apply_scenario(ProcessingParams(), "mature_row_crop").enable_canopy_structure_filter is True
     assert "strict_clean" in BUILTIN_SCENARIOS
     assert "hyperspectral_x20p" not in BUILTIN_SCENARIOS
     assert "rgb_drone" not in BUILTIN_SCENARIOS
-    # 用户已选 X20P，切换“苗期”不应冲掉 X20P 的 164 波段配置
+    # 用户已选 X20P，切换“智能场景识别”或“苗期”不应冲掉 X20P 的 164 波段配置
     x20p = ProcessingParams()
     x20p.apply_sensor_preset("cubert_x20p")
+    auto_p = apply_scenario(x20p, "auto")
+    auto_p.validate()
+    assert auto_p.auto_scene is True
+    assert auto_p.sensor_preset == "cubert_x20p"
+    assert auto_p.red_band == 81 and auto_p.nir_band == 114
     seedling = apply_scenario(x20p, "seedling")
     seedling.validate()
+    assert seedling.auto_scene is False
     assert seedling.sensor_preset == "cubert_x20p"
     assert seedling.red_band == 81 and seedling.nir_band == 114
     assert seedling.veg_index == INDEX_OSAVI

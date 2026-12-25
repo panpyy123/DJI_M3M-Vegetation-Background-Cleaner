@@ -143,7 +143,9 @@ class BatchWorker(QThread):
             if self._cancel_event.is_set():
                 return
             try:
-                thresh = (self._stats.get(stem) or {}).get("ndvi_threshold")
+                st = self._stats.get(stem) or {}
+                thresh = st.get("ndvi_threshold")
+                used_index = st.get("veg_index", self._params.veg_index)
                 preview, overview = generate_preview_from_cleaned(
                     path, self._inputs[stem], self._output_dir,
                     red_band=self._params.red_band,
@@ -151,7 +153,7 @@ class BatchWorker(QThread):
                     green_band=self._params.green_band,
                     rededge_band=self._params.rededge_band,
                     blue_band=self._params.blue_band,
-                    veg_index=self._params.veg_index,
+                    veg_index=used_index,
                     ndvi_thresh=thresh,
                     transparent_background=self._params.transparent_background,
                 )
@@ -193,7 +195,7 @@ class QuickTrialWorker(QThread):
             prev_img, over_img = render_overview_image(
                 ndvi, clean, view_nir,
                 ndvi_thresh=stats.get("threshold"),
-                index_name=self._params.veg_index,
+                index_name=stats.get("veg_index", self._params.veg_index),
                 transparent_background=self._params.transparent_background,
             )
             b_prev = io.BytesIO()

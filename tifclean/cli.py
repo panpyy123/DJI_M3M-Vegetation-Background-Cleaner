@@ -10,8 +10,9 @@ import time
 from . import __version__
 from .batch import batch_files_in_dir, build_unique_stems, run_batch
 from .i18n import set_language
-from .params import (INDEX_NDVI, METHOD_LABELS, METHOD_STANDARD_OTSU,
-                     VEG_INDICES, ProcessingParams)
+from .params import (INDEX_NDVI, METHOD_AUTO_SCENE, METHOD_LABELS,
+                     METHOD_MANUAL, METHOD_STANDARD_OTSU, VEG_INDICES,
+                     ProcessingParams)
 from .performance import (PERF_AUTO, PERF_PROFILES, detect_hardware,
                           resolve_tuning)
 from .presets import SCENARIO_ORDER, apply_scenario
@@ -40,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--scene", choices=list(SCENARIO_ORDER), default=None,
-        help="内置照片状态场景预设（如 general, seedling, dense_canopy, strong_shadow, wet_soil, yellowing, green_fringe）"
+        help="内置场景预设（如 auto, mature_row_crop, general, strict_clean, seedling, dense_canopy, strong_shadow, wet_soil, yellowing, green_fringe）"
     )
     parser.add_argument(
         "--index", choices=list(VEG_INDICES), default=None,
@@ -64,7 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="覆盖 Blue 波段编号（1-based，用于 ExG）")
     parser.add_argument("--method", choices=list(METHOD_LABELS),
                         default=METHOD_STANDARD_OTSU,
-                        help="主掩膜方法（默认 standard）")
+                        help="主掩膜方法：auto_scene / standard / adaptive / manual（默认 standard）")
+    parser.add_argument("--auto-scene", action="store_true",
+                        help="启用逐图自动场景识别与土壤锚定阈值")
+    parser.add_argument("--manual-threshold", type=float, default=None,
+                        help="直接指定手动固定阈值（范围 -0.5~0.9，自动切换到 manual 模式）")
     parser.add_argument("--ndvi-margin", type=float, default=0.05,
                         help="Otsu 阈值安全余量，默认 0.05")
     parser.add_argument("--nir-percentile", type=float, default=15,
@@ -85,6 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="绿色污染阈值（越小删得越彻底），默认 0.02")
     parser.add_argument("--green-dilation", type=int, default=3,
                         help="绿色异常区域扩张像素，默认 3")
+    parser.add_argument("--canopy-structure", action="store_true",
+                        help="启用冠层纹理保苗去草（区分高冠层作物与平地杂草/裸土）")
     parser.add_argument("--profile", choices=list(PERF_PROFILES),
                         default=PERF_AUTO,
                         help="性能档位：默认 auto(智能满载) / eco / balanced / fast / custom")
@@ -108,6 +115,7 @@ class _ConsoleProgress:
         self.total = total
         self.done = 0
         self.t_start = time.time()
+        self.stats_by_stem: dict[str, dict] = {}
 
     def __call__(self, event: dict) -> None:
         etype = event.get("type")
@@ -121,6 +129,8 @@ class _ConsoleProgress:
                 self._bar(f"CANCEL {stem}")
                 sys.stdout.write("\n")
             elif event.get("ok"):
+                if event.get("stats"):
+                    self.stats_by_stem[stem] = event["stats"]
                 self._bar(stem)
             else:
                 self._bar(f"FAIL {stem}")
@@ -163,6 +173,7 @@ def main(argv=None) -> int:
         enable_green_artifact_removal=args.green_removal,
         green_excess_threshold=args.green_threshold,
         green_mask_dilation=args.green_dilation,
+        enable_canopy_structure_filter=args.canopy_structure,
         save_visuals=not args.no_preview,
         transparent_background=not args.no_transparent,
         performance_profile=args.profile,
@@ -197,6 +208,11 @@ def main(argv=None) -> int:
         params = apply_scenario(params, args.scene)
     if args.index:
         params.veg_index = args.index
+    if args.auto_scene:
+        params.set_method(METHOD_AUTO_SCENE)
+    if args.manual_threshold is not None:
+        params.manual_threshold = args.manual_threshold
+        params.set_method(METHOD_MANUAL)
 
     if args.red_band is not None:
         params.red_band = args.red_band
@@ -241,9 +257,10 @@ def main(argv=None) -> int:
     print(f"Input   : {input_dir}")
     print(f"Output  : {output_dir}\n")
 
+    progress = _ConsoleProgress(total)
     summary = run_batch(
         tif_files, output_dir, params, workers=n_workers,
-        progress_cb=_ConsoleProgress(total),
+        progress_cb=progress,
     )
 
     print(f"\n\nProcessing done! success={summary['success']}, "
@@ -259,6 +276,7 @@ def main(argv=None) -> int:
             cleaned = os.path.join(output_dir, f"{stem}_cleaned.tif")
             if not os.path.isfile(cleaned):
                 return
+            st = progress.stats_by_stem.get(stem) or {}
             try:
                 generate_preview_from_cleaned(
                     cleaned, ipath, output_dir,
@@ -267,7 +285,8 @@ def main(argv=None) -> int:
                     green_band=params.green_band,
                     rededge_band=params.rededge_band,
                     blue_band=params.blue_band,
-                    veg_index=params.veg_index,
+                    veg_index=st.get("veg_index", params.veg_index),
+                    ndvi_thresh=st.get("ndvi_threshold"),
                     transparent_background=params.transparent_background,
                 )
             except Exception as exc:

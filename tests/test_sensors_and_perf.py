@@ -239,3 +239,22 @@ def test_batch_exports_summary_csv(tmp_path):
     summary = run_batch([f1], out_dir, ProcessingParams(save_visuals=False), workers=1)
     assert summary["success"] == 1
     assert summary["summary_csv"] and os.path.isfile(summary["summary_csv"])
+
+
+def test_batch_files_in_dir_smart_cleaned_filter(tmp_path):
+    # Case 1: standalone *_cleaned.tif is kept, paired a_cleaned.tif is skipped
+    d1 = tmp_path / "mixed"
+    d1.mkdir()
+    (d1 / "a.tif").write_bytes(b"1")
+    (d1 / "a_cleaned.tif").write_bytes(b"2")
+    (d1 / "N_R6_cleaned.tif").write_bytes(b"3")
+    names1 = [os.path.basename(p) for p in batch_files_in_dir(str(d1))]
+    assert names1 == ["N_R6_cleaned.tif", "a.tif"]
+
+    # Case 2: output dir containing vegextract_summary.csv skips *_cleaned.tif
+    d2 = tmp_path / "out_dir"
+    d2.mkdir()
+    (d2 / "vegextract_summary.csv").write_text("file\n", encoding="utf-8")
+    (d2 / "N_R6_cleaned.tif").write_bytes(b"3")
+    names2 = [os.path.basename(p) for p in batch_files_in_dir(str(d2))]
+    assert names2 == []

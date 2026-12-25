@@ -29,6 +29,8 @@ from ..params import (
     ProcessingParams,
 )
 from ..performance import resolve_tuning
+from ..scene_detect import detect_scene
+from ..sensors import get_sensor_preset
 
 __all__ = [
     "remove_ground",
@@ -61,6 +63,13 @@ CancelCallback = Callable[[], bool]
 
 class ProcessingCancelled(Exception):
     """处理被用户取消。"""
+
+
+def _fmt_nir(val: Optional[float]) -> str:
+    """按量纲格式化 NIR 阈值（反射率 0~1 保留 3 位小数，避免打印为 NIR>0）。"""
+    if val is None:
+        return "skip"
+    return f">{val:.3f}" if abs(val) < 10.0 else f">{val:.0f}"
 
 
 def _robust_gradient(image: np.ndarray, valid: np.ndarray):
@@ -292,7 +301,7 @@ def _adaptive_vegetation_mask(index_map, nir, valid_mask, ndvi_margin,
     if index_name in (INDEX_NDRE, INDEX_EXG):
         hi_q50, hi_q25, hi_q10, floor_min, ceil_max = 0.38, 0.26, 0.16, 0.04, 0.58
     else:
-        hi_q50, hi_q25, hi_q10, floor_min, ceil_max = 0.65, 0.50, 0.30, 0.12, 0.72
+        hi_q50, hi_q25, hi_q10, floor_min, ceil_max = 0.50, 0.38, 0.26, 0.12, 0.55
 
     # 仅当连 10% 分位也已是较强植被（即整幅几乎无大片裸土）时，才启用高冠层保护压低阈值；
     # 避免垄沟/行间存在 15%~30% 裸土时把阈值错误压进土壤区间！
@@ -367,7 +376,20 @@ def _required_bands(band_count: int, params: ProcessingParams,
     need: Dict[str, Optional[int]] = {
         "red": None, "nir": None, "green": None, "rededge": None, "blue": None,
     }
-    if idx in (INDEX_NDVI, INDEX_OSAVI):
+    if params.auto_scene:
+        sensor = get_sensor_preset(params.sensor_preset)
+        if idx == INDEX_EXG or (sensor is not None and sensor.category == "rgb"):
+            need["red"] = int(params.red_band)
+            need["green"] = int(params.green_band)
+            need["blue"] = int(params.blue_band)
+        else:
+            need["red"] = int(params.red_band)
+            need["nir"] = int(params.nir_band)
+            if 1 <= int(params.green_band) <= band_count:
+                need["green"] = int(params.green_band)
+            if 1 <= int(params.rededge_band) <= band_count:
+                need["rededge"] = int(params.rededge_band)
+    elif idx in (INDEX_NDVI, INDEX_OSAVI):
         need["red"] = int(params.red_band)
         need["nir"] = int(params.nir_band)
     elif idx == INDEX_NDRE:
@@ -381,10 +403,15 @@ def _required_bands(band_count: int, params: ProcessingParams,
         need["green"] = int(params.green_band)
         need["blue"] = int(params.blue_band)
 
-    if params.enable_green_artifact_removal and idx != INDEX_EXG:
+    if not params.auto_scene and (
+        params.enable_green_artifact_removal
+        or params.enable_canopy_structure_filter
+    ) and idx != INDEX_EXG:
         need["green"] = int(params.green_band)
         need["red"] = int(params.red_band)
         need["nir"] = int(params.nir_band)
+        if params.enable_canopy_structure_filter and 1 <= int(params.rededge_band) <= band_count:
+            need["rededge"] = int(params.rededge_band)
 
     for role, bnum in need.items():
         if bnum is not None and (bnum < 1 or bnum > band_count):
@@ -394,15 +421,215 @@ def _required_bands(band_count: int, params: ProcessingParams,
     return need
 
 
+def _detect_alpha_band(
+    src: rasterio.DatasetReader,
+    sensor_preset: str,
+) -> Optional[int]:
+    """识别显式 Alpha 通道波段号（1-based），兼容 RGBA 与 5 波段 DJI M3M。"""
+    src_ci = tuple(src.colorinterp) if src.colorinterp else ()
+    for idx_i, ci in enumerate(src_ci, start=1):
+        if ci == ColorInterp.alpha:
+            return idx_i
+    src_descs = src.descriptions or ()
+    for idx_i, desc in enumerate(src_descs, start=1):
+        if desc and str(desc).strip().lower() == "alpha":
+            return idx_i
+    if src.count == 5 and sensor_preset == "dji_m3m":
+        return 5
+    return None
+
+
+def _canopy_structure_vegetation_mask(
+    green: np.ndarray,
+    red: np.ndarray,
+    nir: np.ndarray,
+    valid_mask: np.ndarray,
+    rededge: Optional[np.ndarray] = None,
+    min_veg_pixels: int = 50,
+    linear_scale: float = 1.0,
+):
+    """像素级多光谱去阴影轮廓与杂草/林带抑制（无粗块形态学失真，保留黄化、高氮及倒伏冠层）。"""
+    if not valid_mask.any():
+        raise ValueError("影像没有可用于植被识别的有效像素")
+
+    eps = np.float32(1e-8)
+    has_re = rededge is not None
+
+    # 全局辐射度锚点采样（<=300k 有效像元，兼顾 float32 反射率与 uint16 DN 量纲）
+    flat = np.flatnonzero(valid_mask)
+    step = max(1, flat.size // 300_000)
+    idx = flat[::step]
+    g_s = green.ravel()[idx].astype(np.float32, copy=False)
+    r_s = red.ravel()[idx].astype(np.float32, copy=False)
+    n_s = nir.ravel()[idx].astype(np.float32, copy=False)
+
+    g90 = np.float32(max(float(np.percentile(g_s, 90)), 1e-6))
+    r90 = np.float32(max(float(np.percentile(r_s, 90)), 1e-6))
+    n90 = np.float32(max(float(np.percentile(n_s, 90)), 1e-6))
+
+    gndvi_s = np.clip((n_s - g_s) / (n_s + g_s + eps), -1.0, 1.0)
+    otsu_ref = _compute_otsu_from_valid(gndvi_s)
+
+    re90 = np.float32(1.0)
+    rec_thr = np.float32(0.24)
+    if has_re:
+        re_s = rededge.ravel()[idx].astype(np.float32, copy=False)
+        re90 = np.float32(max(float(np.percentile(re_s, 90)), 1e-6))
+        ndvi_s = np.clip((n_s - r_s) / (n_s + r_s + eps), -1.0, 1.0)
+        ndre_s = np.clip((n_s - re_s) / (n_s + re_s + eps), -1.0, 1.0)
+        rer_s = np.clip((re_s - r_s) / (re_s + r_s + eps), -1.0, 1.0)
+        rec_s = rer_s - ndre_s
+        crop_pop = (ndvi_s >= 0.22) & (ndvi_s <= 0.65)
+        q75_rec = (
+            float(np.percentile(rec_s[crop_pop], 75))
+            if int(crop_pop.sum()) >= 50 else 0.12
+        )
+        rec_thr = np.float32(np.clip(q75_rec + 0.12, 0.24, 0.27))
+
+    # 分条带流式处理（1024 行 + 16px 过渡边），大幅降低超大影像瞬时内存
+    h, w = red.shape
+    strip_h = 1024
+    halo = 16
+    if linear_scale >= 0.5:
+        k_loc = 15
+        use_peak_rim = True
+    else:
+        k_loc = max(5, int(round(15.0 * linear_scale)) | 1)
+        use_peak_rim = False
+
+    mask_u8 = np.zeros((h, w), dtype=np.uint8)
+    k5 = np.ones((5, 5), np.uint8)
+
+    for y0 in range(0, h, strip_h):
+        y1 = min(h, y0 + strip_h)
+        hy0 = max(0, y0 - halo)
+        hy1 = min(h, y1 + halo)
+
+        mv = valid_mask[hy0:hy1]
+        if not mv.any():
+            continue
+        gs = green[hy0:hy1]
+        rs = red[hy0:hy1]
+        ns = nir[hy0:hy1]
+
+        ndvi = np.clip((ns - rs) / (ns + rs + eps), -1.0, 1.0)
+        gndvi = np.clip((ns - gs) / (ns + gs + eps), -1.0, 1.0)
+        grvi = np.clip((gs - rs) / (gs + rs + eps), -1.0, 1.0)
+
+        g_n = gs / g90
+        r_n = rs / r90
+        n_n = ns / n90
+
+        if has_re:
+            res = rededge[hy0:hy1]
+            re_n = res / re90
+            ndre = np.clip((ns - res) / (ns + res + eps), -1.0, 1.0)
+            rer = np.clip((res - rs) / (res + rs + eps), -1.0, 1.0)
+            rec = rer - ndre
+            lum = np.where(
+                mv,
+                np.float32(0.40) * n_n + np.float32(0.30) * re_n
+                + np.float32(0.18) * r_n + np.float32(0.12) * g_n,
+                np.float32(0.0),
+            ).astype(np.float32, copy=False)
+        else:
+            ndre = None
+            rer = None
+            rec = None
+            lum = np.where(
+                mv,
+                np.float32(0.55) * n_n + np.float32(0.27) * r_n
+                + np.float32(0.18) * g_n,
+                np.float32(0.0),
+            ).astype(np.float32, copy=False)
+
+        concrete = (g_n > 1.45) & (r_n > 1.45) & (ndvi < 0.24)
+        if has_re:
+            veg_base = mv & (~concrete) & (
+                ((ndvi > 0.21) & (gndvi > 0.35))
+                | ((ndvi > 0.185) & (gndvi > 0.365) & (ndre > 0.075))
+            )
+        else:
+            veg_base = mv & (~concrete) & (ndvi > 0.21) & (gndvi > 0.35)
+
+        vf = mv.astype(np.float32)
+        cnt_loc = np.maximum(
+            cv2.GaussianBlur(vf, (k_loc, k_loc), 0), np.float32(1e-6)
+        )
+        lum_loc = cv2.GaussianBlur(lum, (k_loc, k_loc), 0) / cnt_loc
+        not_shadow = (
+            (lum > 0.26)
+            & (lum > np.float32(0.60) * lum_loc)
+            & ((n_n > 0.22) | (r_n > 0.38))
+        )
+        if use_peak_rim:
+            lum_max5 = cv2.dilate(lum, k5)
+            not_shadow &= (lum > np.float32(0.40) * lum_max5)
+
+        if has_re:
+            weed_mask = (
+                ((rec > rec_thr) & (ndvi > 0.50) & (grvi > -0.04))
+                | ((ndvi > 0.83) & (grvi > 0.14) & (rer > 0.62))
+                | ((grvi > 0.22) & (ndvi > 0.72) & (rec > rec_thr - np.float32(0.04)))
+            )
+        else:
+            weed_mask = (ndvi > 0.82) & (grvi > 0.14)
+
+        u = (veg_base & not_shadow & (~weed_mask)).astype(np.uint8)
+        nb = cv2.boxFilter(u.astype(np.float32), -1, (3, 3), normalize=False)
+        clean_strip = ((u > 0) & (nb >= 3.0)).astype(np.uint8)
+        mask_u8[y0:y1] = clean_strip[y0 - hy0 : y1 - hy0]
+
+    info = {
+        "otsu": float(otsu_ref),
+        "threshold": 0.21,
+        "high_canopy": False,
+        "nir_floor": None,
+        "method": "canopy_structure",
+    }
+    return mask_u8, info
+
+
 def _compute_mask_pipeline(
     bands: Dict[str, Optional[np.ndarray]],
     valids: Dict[str, Optional[np.ndarray]],
     params: ProcessingParams,
     emit: Callable[[str, str], None],
     check_cancel: Callable[[], None],
+    min_veg_scale: float = 1.0,
 ):
     """在按需读取的单波段字典上执行完整植被提取管线。"""
-    idx_name = params.veg_index
+    diag = None
+    if params.auto_scene:
+        diag = detect_scene(bands, valids, params)
+        idx_name = diag.veg_index
+        enable_reg = diag.enable_band_registration
+        enable_shadow = diag.enable_shadow_recovery
+        shadow_px = diag.shadow_recovery_pixels
+        enable_green = diag.enable_green_artifact_removal
+        green_thr = diag.green_excess_threshold
+        green_dil = diag.green_mask_dilation
+        enable_canopy_structure = diag.enable_canopy_structure_filter
+        min_veg_px = diag.min_veg_pixels
+        detected_scene = diag.scene_key
+        scene_reason = diag.summary_zh
+        emit(STAGE_MASKING, f"自动识别场景: {diag.summary_zh}")
+    else:
+        idx_name = params.veg_index
+        enable_reg = params.enable_band_registration
+        enable_shadow = params.enable_shadow_recovery
+        shadow_px = params.shadow_recovery_pixels
+        enable_green = params.enable_green_artifact_removal
+        green_thr = params.green_excess_threshold
+        green_dil = params.green_mask_dilation
+        enable_canopy_structure = params.enable_canopy_structure_filter
+        min_veg_px = params.min_veg_pixels
+        detected_scene = ""
+        scene_reason = ""
+
+    if min_veg_scale < 1.0 and min_veg_px > 1:
+        min_veg_px = max(1, int(round(min_veg_px * min_veg_scale)))
+
     red_original = bands.get("red")
     red_valid = valids.get("red")
     nir = bands.get("nir")
@@ -418,7 +645,7 @@ def _compute_mask_pipeline(
     red_for_index = red_original
     red_reg_valid = red_valid
     registration = {"applied": False, "dx": 0.0, "dy": 0.0, "score": None, "reason": "disabled"}
-    if params.enable_band_registration and red_original is not None and nir is not None:
+    if enable_reg and red_original is not None and nir is not None:
         red_for_index, red_reg_valid, registration = _register_red_to_nir(
             red_original, nir, red_valid, nir_valid,
             params.max_shift_pixels, True,
@@ -449,7 +676,7 @@ def _compute_mask_pipeline(
                       & np.isfinite(blue))
 
     green_artifacts = None
-    if (params.enable_green_artifact_removal and idx_name != INDEX_EXG
+    if (enable_green and idx_name != INDEX_EXG
             and green is not None and red_original is not None and nir is not None):
         artifact_valid = (
             green_valid & red_valid & nir_valid
@@ -457,13 +684,12 @@ def _compute_mask_pipeline(
         )
         green_artifacts = _detect_green_artifacts(
             green, red_original, nir, artifact_valid,
-            params.green_excess_threshold, params.green_mask_dilation,
-            True,
+            green_thr, green_dil, True,
         )
 
-    # ===== 植被指数 + Otsu 自适应阈值 =====
+    # ===== 植被指数 + Otsu / 自动场景 / 手动阈值 =====
     idx_label = idx_name.upper()
-    emit(STAGE_MASKING, f"计算 {idx_label} 与 Otsu 阈值")
+    emit(STAGE_MASKING, f"计算 {idx_label} 与阈值")
     index_map = compute_veg_index(
         idx_name,
         red=red_for_index,
@@ -477,7 +703,74 @@ def _compute_mask_pipeline(
     effective_nir = nir if idx_name != INDEX_EXG else None
     effective_nir_pct = params.nir_pct if effective_nir is not None else 0.0
 
-    if params.use_standard_otsu:
+    use_canopy_structure = bool(
+        enable_canopy_structure
+        and idx_name != INDEX_EXG
+        and green is not None
+        and red_for_index is not None
+        and nir is not None
+    )
+
+    if use_canopy_structure:
+        has_re = rededge is not None and rededge_valid is not None
+        canopy_valid = (
+            valid_mask & green_valid & red_reg_valid & nir_valid
+            & np.isfinite(green) & np.isfinite(red_for_index) & np.isfinite(nir)
+        )
+        if has_re:
+            canopy_valid = canopy_valid & rededge_valid & np.isfinite(rededge)
+        veg_mask, mask_info = _canopy_structure_vegetation_mask(
+            green, red_for_index, nir, canopy_valid,
+            rededge=(rededge if has_re else None),
+            min_veg_pixels=min_veg_px,
+            linear_scale=float(np.sqrt(max(min_veg_scale, 1e-6))),
+        )
+        if diag is not None:
+            mask_info["method"] = f"auto:{diag.scene_key}"
+            mask_info["otsu"] = diag.otsu_soil_anchored
+    elif diag is not None:
+        finite = valid_mask & np.isfinite(index_map)
+        if effective_nir is not None:
+            finite &= np.isfinite(effective_nir)
+        veg_mask = finite & (index_map > diag.threshold)
+        if effective_nir is not None and diag.nir_floor is not None:
+            veg_mask &= effective_nir > diag.nir_floor
+        veg_mask = veg_mask.astype(np.uint8)
+        mask_info = {
+            "otsu": diag.otsu_soil_anchored,
+            "otsu_raw": diag.otsu_raw,
+            "threshold": diag.threshold,
+            "high_canopy": diag.scene_key == "full_canopy",
+            "nir_floor": diag.nir_floor,
+            "method": f"auto:{diag.scene_key}",
+        }
+    elif params.use_manual_threshold:
+        finite = valid_mask & np.isfinite(index_map)
+        if effective_nir is not None:
+            finite &= np.isfinite(effective_nir)
+        values = index_map[finite]
+        if values.size == 0:
+            raise ValueError("影像没有可用于植被识别的有效像素")
+        otsu = _compute_otsu_from_valid(values)
+        threshold = float(params.manual_threshold)
+        veg_mask = finite & (index_map > threshold)
+        applied_floor = None
+        if effective_nir is not None and effective_nir_pct > 0:
+            nir_valid_vals = effective_nir[finite]
+            if nir_valid_vals.size >= 100:
+                nir_floor = float(np.percentile(nir_valid_vals, effective_nir_pct))
+                if nir_floor < float(nir_valid_vals.max()):
+                    veg_mask &= effective_nir > nir_floor
+                    applied_floor = nir_floor
+        veg_mask = veg_mask.astype(np.uint8)
+        mask_info = {
+            "otsu": otsu,
+            "threshold": threshold,
+            "high_canopy": False,
+            "nir_floor": applied_floor,
+            "method": "manual",
+        }
+    elif params.use_standard_otsu:
         veg_mask, mask_info = _standard_otsu_vegetation_mask(
             index_map, effective_nir, valid_mask,
             params.ndvi_margin, effective_nir_pct,
@@ -492,8 +785,7 @@ def _compute_mask_pipeline(
     mode = mask_info.get("method", (
         "high-canopy protection" if mask_info["high_canopy"] else "standard"
     ))
-    nir_text = (f">{mask_info['nir_floor']:.0f}"
-                if mask_info["nir_floor"] is not None else "skip")
+    nir_text = _fmt_nir(mask_info["nir_floor"])
     emit(STAGE_MASKING,
          f"{idx_label} Otsu={mask_info['otsu']:.3f}, "
          f"threshold={idx_thresh:.3f} ({mode}), NIR={nir_text}")
@@ -501,25 +793,28 @@ def _compute_mask_pipeline(
 
     veg_mask, recovered_pixels = _recover_shadow_vegetation(
         veg_mask, index_map, valid_mask, idx_thresh,
-        params.shadow_recovery_pixels, params.enable_shadow_recovery
+        shadow_px, enable_shadow
     )
-    if params.enable_shadow_recovery:
+    if enable_shadow:
         recovered_pct = recovered_pixels / max(1, int(valid_mask.sum())) * 100.0
         emit(STAGE_MASKING,
              f"阴影恢复: {recovered_pixels} px ({recovered_pct:.2f}%)")
 
     # ===== 形态学清理 =====
-    emit(STAGE_MORPHOLOGY, "形态学清理")
-    kernel = np.ones((3, 3), np.uint8)
-    veg_mask = cv2.morphologyEx(veg_mask, cv2.MORPH_OPEN, kernel)
-    veg_mask = cv2.morphologyEx(veg_mask, cv2.MORPH_CLOSE, kernel)
-    veg_mask &= valid_mask.astype(np.uint8)
+    if not use_canopy_structure:
+        emit(STAGE_MORPHOLOGY, "形态学清理")
+        kernel = np.ones((3, 3), np.uint8)
+        veg_mask = cv2.morphologyEx(veg_mask, cv2.MORPH_OPEN, kernel)
+        veg_mask = cv2.morphologyEx(veg_mask, cv2.MORPH_CLOSE, kernel)
+        veg_mask &= valid_mask.astype(np.uint8)
     check_cancel()
 
     # ===== 去除碎片 =====
     total_px = veg_mask.size
     raw_veg_pct = veg_mask.sum() / max(1, total_px) * 100.0
-    if params.min_veg_pixels <= 1:
+    if min_veg_px <= 1:
+        clean = veg_mask
+    elif use_canopy_structure and total_px > 150_000_000:
         clean = veg_mask
     elif total_px > 100_000_000 or raw_veg_pct > 40.0:
         emit(STAGE_COMPONENTS,
@@ -531,13 +826,13 @@ def _compute_mask_pipeline(
         _, labels, stats, _ = cv2.connectedComponentsWithStats(
             veg_mask, connectivity=8
         )
-        keep = stats[:, cv2.CC_STAT_AREA] >= params.min_veg_pixels
+        keep = stats[:, cv2.CC_STAT_AREA] >= min_veg_px
         keep[0] = False
         clean = keep[labels].astype(np.uint8)
     check_cancel()
 
     removed_green = 0
-    if params.enable_green_artifact_removal and green_artifacts is not None:
+    if enable_green and green_artifacts is not None:
         emit(STAGE_ARTIFACTS, "清除绿色污染")
         art_bool = green_artifacts.astype(bool)
         removed_green = int((clean.astype(bool) & art_bool).sum())
@@ -548,6 +843,8 @@ def _compute_mask_pipeline(
 
     stats_info = {
         "veg_index": idx_name,
+        "detected_scene": detected_scene,
+        "scene_reason": scene_reason,
         "otsu": mask_info["otsu"],
         "threshold": idx_thresh,
         "nir_floor": mask_info["nir_floor"],
@@ -594,14 +891,7 @@ def _write_cleaned_streaming(
 
     # 判断源影像是否自带 Alpha 通道（例如 RGBA 或 5 波段 M3M）
     src_ci = tuple(src.colorinterp) if src.colorinterp else ()
-    alpha_band_1based = None
-    for idx_i, ci in enumerate(src_ci, start=1):
-        if ci == ColorInterp.alpha:
-            alpha_band_1based = idx_i
-            break
-    if (alpha_band_1based is None and band_count == 5
-            and params.sensor_preset == "dji_m3m"):
-        alpha_band_1based = 5
+    alpha_band_1based = _detect_alpha_band(src, params.sensor_preset)
 
     # 3 波段纯 RGB 开启透明背景时，自动追加第 4 波段 Alpha 通道，确保 Windows/PS/GIS 全兼容透明
     add_rgb_alpha = bool(transparent and band_count == 3 and alpha_band_1based is None)
@@ -810,14 +1100,23 @@ def remove_ground(input_path: str,
 
         bands: Dict[str, Optional[np.ndarray]] = {}
         valids: Dict[str, Optional[np.ndarray]] = {}
+        alpha_band = _detect_alpha_band(src, params.sensor_preset)
+        alpha_valid = None
+        if src.nodata is None and alpha_band is not None:
+            alpha_valid = src.read(alpha_band) > 0
+            _check_cancel()
         for role, bnum in need.items():
             if bnum is None:
                 bands[role] = None
                 valids[role] = None
                 continue
             bands[role] = src.read(bnum, masked=True).filled(0).astype(np.float32)
-            valids[role] = src.read_masks(bnum) > 0
+            v = src.read_masks(bnum) > 0
+            if alpha_valid is not None:
+                v &= alpha_valid
+            valids[role] = v
             _check_cancel()
+        del alpha_valid
 
         clean, valid_mask, _idx_map, mask_stats = _compute_mask_pipeline(
             bands, valids, params, _emit, _check_cancel,
@@ -837,17 +1136,27 @@ def remove_ground(input_path: str,
 
     elapsed = time.time() - t0
     veg_pct = float(clean.sum()) / max(1, clean.size) * 100.0
-    nir_info = (f"NIR>{mask_stats['nir_floor']:.0f}"
-                if mask_stats["nir_floor"] is not None else "NIR=skip")
-    idx_label = params.veg_index.upper()
+    used_index = mask_stats.get("veg_index", params.veg_index)
+    nir_val = mask_stats["nir_floor"]
+    nir_info = f"NIR{_fmt_nir(nir_val)}" if nir_val is not None else "NIR=skip"
+    idx_label = used_index.upper()
+    scene_suffix = (f" | 场景={mask_stats['detected_scene']}"
+                    if mask_stats.get("detected_scene") else "")
     _emit(STAGE_SAVING,
           f"完成 {elapsed:.1f}s | 植被: {veg_pct:.1f}% | "
-          f"{idx_label}>{mask_stats['threshold']:.3f} & {nir_info}")
+          f"{idx_label}>{mask_stats['threshold']:.3f} & {nir_info}{scene_suffix}")
 
     if stats_out is not None:
+        nir_rounded = None
+        if nir_val is not None:
+            nir_rounded = (round(float(nir_val), 4)
+                           if abs(float(nir_val)) < 10.0
+                           else round(float(nir_val), 2))
         stats_out.update({
             "file": filename,
-            "veg_index": params.veg_index,
+            "detected_scene": mask_stats.get("detected_scene", ""),
+            "scene_reason": mask_stats.get("scene_reason", ""),
+            "veg_index": used_index,
             "band_count": band_count,
             "red_band": params.red_band,
             "nir_band": params.nir_band,
@@ -857,8 +1166,7 @@ def remove_ground(input_path: str,
             "veg_pct": round(veg_pct, 2),
             "ndvi_otsu": round(float(mask_stats["otsu"]), 4),
             "ndvi_threshold": round(float(mask_stats["threshold"]), 4),
-            "nir_floor": (round(float(mask_stats["nir_floor"]), 2)
-                          if mask_stats["nir_floor"] is not None else None),
+            "nir_floor": nir_rounded,
             "elapsed": round(elapsed, 2),
             "output_path": output_path,
         })
@@ -886,6 +1194,13 @@ def quick_trial(
 
         bands: Dict[str, Optional[np.ndarray]] = {}
         valids: Dict[str, Optional[np.ndarray]] = {}
+        alpha_band = _detect_alpha_band(src, params.sensor_preset)
+        alpha_valid = None
+        if src.nodata is None and alpha_band is not None:
+            alpha_valid = src.read(
+                alpha_band, out_shape=(out_h, out_w),
+                resampling=Resampling.nearest,
+            ) > 0
         for role, bnum in need.items():
             if bnum is None:
                 bands[role] = None
@@ -893,23 +1208,26 @@ def quick_trial(
                 continue
             bands[role] = src.read(
                 bnum, out_shape=(out_h, out_w),
-                resampling=Resampling.bilinear, masked=True,
+                resampling=Resampling.nearest, masked=True,
             ).filled(0).astype(np.float32)
-            valids[role] = src.read_masks(
+            v = src.read_masks(
                 bnum, out_shape=(out_h, out_w),
                 resampling=Resampling.nearest,
             ) > 0
+            if alpha_valid is not None:
+                v &= alpha_valid
+            valids[role] = v
+        del alpha_valid
 
     trial_params = params.normalized()
-    if scale < 1.0 and trial_params.min_veg_pixels > 1:
-        trial_params.min_veg_pixels = max(
-            1, int(round(trial_params.min_veg_pixels * (scale * scale)))
-        )
+    min_veg_scale = (scale * scale) if scale < 1.0 else 1.0
 
     clean, _valid, index_map, stats = _compute_mask_pipeline(
         bands, valids, trial_params, lambda _s, _d="": None, lambda: None,
+        min_veg_scale=min_veg_scale,
     )
-    if params.veg_index == INDEX_EXG:
+    used_index = stats.get("veg_index", params.veg_index)
+    if used_index == INDEX_EXG:
         view_base = (np.float32(0.299) * bands["red"]
                      + np.float32(0.587) * bands["green"]
                      + np.float32(0.114) * bands["blue"])

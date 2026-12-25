@@ -3,9 +3,11 @@ message: "If you use this software, please cite it as below."
 title: "VegExtract: Multi/Hyperspectral Vegetation Extraction Tool"
 abstract: >-
   A desktop and CLI tool for vegetation background removal and image cleaning of
-  UAV multispectral and hyperspectral imagery (including DJI M3M and Cubert
-  ULTRIS X20P), based on NDVI Otsu thresholding and an NIR percentile floor.
-  It provides a band/wavelength selector with Excel paste and ENVI .hdr support,
+  UAV multispectral, hyperspectral (including DJI M3M and Cubert ULTRIS X20P),
+  and standard RGB imagery, featuring automatic per-image scene recognition,
+  soil-anchored truncated Otsu thresholding, multi-index segmentation, and an
+  optional NIR percentile floor or manual fixed threshold. It provides a
+  band/wavelength selector with Excel paste and ENVI .hdr support,
   hardware-adaptive streaming/multi-threaded processing, bilingual UI, and
   light/dark themes.
 authors:
@@ -22,6 +24,6 @@ keywords:
   - UAV
   - agriculture
 license: MIT
-version: 1.5.2
-date-released: 2026-08-15
+version: 1.6.0
+date-released: 2026-12-25
 # doi: 10.5281/zenodo.XXXXXXX  # 获得 Zenodo DOI 后，取消注释并填写

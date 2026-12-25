@@ -57,27 +57,45 @@ def main() -> int:
 
     # 2) 验证鼠标滚轮不会误选或误改数值框/下拉框
     orig_ndvi = window.ndvi_margin_spin.value()
+    orig_manual = window.manual_threshold_spin.value()
     orig_sensor = window.sensor_combo.currentIndex()
     orig_scene = window.scene_combo.currentIndex()
     orig_idx = window.veg_index_combo.currentIndex()
     _send_wheel_up(window.ndvi_margin_spin)
+    _send_wheel_up(window.manual_threshold_spin)
     _send_wheel_up(window.sensor_combo)
     _send_wheel_up(window.scene_combo)
     _send_wheel_up(window.veg_index_combo)
     assert window.ndvi_margin_spin.value() == orig_ndvi
+    assert window.manual_threshold_spin.value() == orig_manual
     assert window.sensor_combo.currentIndex() == orig_sensor
     assert window.scene_combo.currentIndex() == orig_scene
     assert window.veg_index_combo.currentIndex() == orig_idx
 
-    # 2b) 场景一键预设切换（不含重复机型项；含强力深度去土；透明背景默认开启）
+    # 2b) 智能场景识别与手动阈值模式联动（不含重复机型项；含强力深度去土；透明背景默认开启）
+    assert window.scene_combo.findData("auto") == 1
+    assert window.method_combo.findData("auto_scene") >= 0
+    assert window.method_combo.findData("manual") >= 0
     assert window.scene_combo.findData("hyperspectral_x20p") == -1
     assert window.scene_combo.findData("rgb_drone") == -1
     assert window.scene_combo.findData("strict_clean") > 0
     assert window.transparent_chk.isChecked()
     assert window.collect_params().transparent_background is True
+    # 切换到自动场景识别：应禁用手动余量/阈值输入框
+    window.scene_combo.setCurrentIndex(window.scene_combo.findData("auto"))
+    assert window.collect_params().auto_scene is True
+    assert not window.ndvi_margin_spin.isEnabled()
+    assert not window.manual_threshold_spin.isEnabled()
+    # 切换到手动固定阈值：应启用 manual_threshold_spin 并禁用 ndvi_margin_spin
+    window.method_combo.setCurrentIndex(window.method_combo.findData("manual"))
+    assert window.collect_params().method == "manual"
+    assert window.manual_threshold_spin.isEnabled()
+    assert not window.ndvi_margin_spin.isEnabled()
+    # 切换到强力深度去土预设：应切回 standard + osavi 并启用 ndvi_margin_spin
     s_idx = window.scene_combo.findData("strict_clean")
     window.scene_combo.setCurrentIndex(s_idx)
     assert window.collect_params().veg_index == "osavi"
+    assert window.ndvi_margin_spin.isEnabled()
     rgb_sensor = window.sensor_combo.findData("generic_rgb")
     window.sensor_combo.setCurrentIndex(rgb_sensor)
     rgb_p = window.collect_params()

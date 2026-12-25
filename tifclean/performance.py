@@ -174,8 +174,20 @@ def resolve_tuning(
     cpu = max(1, hw.cpu_count)
     ram = max(2.0, hw.total_ram_gb)
 
-    if profile in (PERF_AUTO, "", None):
-        return resolve_auto_tuning(num_tasks=num_tasks, hw=hw)
+    if profile in (PERF_AUTO, "", None, PERF_FAST):
+        tuning = resolve_auto_tuning(num_tasks=num_tasks, hw=hw)
+        if threads > 0:
+            t = max(1, min(32, int(threads)))
+            return RuntimeTuning(
+                profile=tuning.profile,
+                workers=tuning.workers,
+                threads=t,
+                chunk_mb=tuning.chunk_mb,
+                gdal_cache_mb=tuning.gdal_cache_mb,
+                compress=tuning.compress,
+                preview_workers=tuning.preview_workers,
+            )
+        return tuning
 
     if profile == PERF_ECO:
         return RuntimeTuning(
@@ -187,9 +199,6 @@ def resolve_tuning(
             compress="deflate",
             preview_workers=1,
         )
-
-    if profile == PERF_FAST:
-        return resolve_auto_tuning(num_tasks=num_tasks, hw=hw)
 
     if profile == PERF_CUSTOM:
         w = max(1, min(32, int(workers)))

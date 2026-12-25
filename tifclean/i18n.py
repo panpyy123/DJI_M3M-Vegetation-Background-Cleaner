@@ -11,6 +11,7 @@ __all__ = [
     "LANG_ZH", "LANG_EN", "SUPPORTED", "LANG_LABELS",
     "default_language", "set_language", "get_language",
     "tr", "method_label", "stage_label", "perf_label", "index_label",
+    "detected_scene_label",
 ]
 
 LANG_ZH = "zh"
@@ -107,6 +108,16 @@ STRINGS: dict[str, dict[str, str]] = {
     "scene.label": {"zh": "照片场景", "en": "Scenario"},
     "scene.placeholder": {"zh": "— 选择符合当前照片状态的场景 —",
                           "en": "— Choose a preset matching your photos —"},
+    "scene.auto": {"zh": "智能场景识别 · 逐图自动适配（推荐）",
+                   "en": "Smart Scene Recognition · Auto Per-Image (Recommended)"},
+    "scene.auto.desc": {
+        "zh": "自动分析每张影像的光谱直方图（全覆盖闭冠 / 成熟黄化 / 苗期裸土 / 暗湿垄沟 / 强阴影 / 彩边等），自动选择指数与土壤锚定阈值，防止周边树木拉高阈值误删试验区。",
+        "en": "Automatically diagnoses each image (closed canopy, yellowing crop, seedling, dark wet furrows, shadows, fringes) and picks optimal index, soil-anchored threshold, and NIR floor."},
+    "scene.mature_row_crop": {"zh": "成熟/倒伏期作物去阴影除草（保冠层 · 无黑边）",
+                              "en": "Mature / Lodged Crop · Crisp Leaf & Weed Removal"},
+    "scene.mature_row_crop.desc": {
+        "zh": "基于像素级多光谱（含红边）与局部亮度，保留黄化、高氮及倒伏冠层，去除叶片黑边阴影、杂草/林带与裸土道路，避免形状扭曲。",
+        "en": "Uses pixel-native multispectral cues (incl. RedEdge) and local brightness to preserve yellowing, green, and lodged canopy while removing dark shadow outlines, weeds, trees, bare soil, and roads without distortion."},
     "scene.general": {"zh": "通用农田（晴天常规 · NDVI）",
                       "en": "General Farmland (Sunny · NDVI)"},
     "scene.general.desc": {"zh": "适合大多数晴天多光谱农田影像，平衡精度与速度。",
@@ -233,22 +244,43 @@ STRINGS: dict[str, dict[str, str]] = {
     "group.output": {"zh": "输出", "en": "Output"},
     "group.presets": {"zh": "参数预设", "en": "Parameter Presets"},
     "param.method": {"zh": "分割方法", "en": "Method"},
+    "param.manual_threshold": {"zh": "手动阈值", "en": "Manual threshold"},
     "param.ndvi_margin": {"zh": "NDVI 余量", "en": "NDVI margin"},
     "param.nir_pct": {"zh": "NIR 百分位", "en": "NIR percentile"},
     "param.min_pixels": {"zh": "最小连通域", "en": "Min. component"},
     "param.workers": {"zh": "并行进程数", "en": "Parallel processes"},
     "unit.pixels": {"zh": " 像素", "en": " px"},
     "unit.mb": {"zh": " MB", "en": " MB"},
+    "auto.managed_hint": {
+        "zh": "已启用逐图智能场景识别：分割指数、土壤锚定阈值、NIR 过滤与阴影/彩边策略将按每张照片自动决策。",
+        "en": "Auto scene recognition active: index, soil-anchored threshold, NIR floor, and shadow/fringe steps are decided automatically per image."},
+    "method.auto_scene": {
+        "zh": "智能场景识别（逐图自动适配）",
+        "en": "Auto Scene Recognition (per-image adaptive)"},
     "method.standard": {
         "zh": "标准 Otsu（NDVI Otsu + 固定 NIR 百分位）",
         "en": "Standard Otsu (NDVI Otsu + fixed NIR percentile)"},
     "method.adaptive": {
         "zh": "自适应（高冠层保护）",
         "en": "Adaptive (high-canopy protection)"},
+    "method.manual": {
+        "zh": "手动固定阈值（直接指定指数下限）",
+        "en": "Manual Fixed Threshold (exact index cutoff)"},
+    "detected.full_canopy": {"zh": "全覆盖闭合冠层", "en": "Full Closed Canopy"},
+    "detected.mature_row_crop": {"zh": "成熟/倒伏混杂作物（像素级去阴影除草）",
+                                 "en": "Mature / Lodged Crop (Pixel Shadow & Weed Filter)"},
+    "detected.yellowing_mature": {"zh": "成熟黄化 / 多期混合", "en": "Yellowing / Mature Crop"},
+    "detected.seedling": {"zh": "苗期 / 大面积裸土", "en": "Seedling / Bare Soil"},
+    "detected.wet_dark_soil": {"zh": "暗色湿土 / 阴影垄沟", "en": "Dark Wet Soil / Furrows"},
+    "detected.strong_shadow": {"zh": "强阴影 / 阴天冠层", "en": "Heavy Shadow Canopy"},
+    "detected.green_fringe": {"zh": "多光谱绿边错位", "en": "Green Fringe Misalignment"},
+    "detected.general": {"zh": "常规双峰农田", "en": "General Bimodal Farmland"},
+    "detected.rgb_auto": {"zh": "可见光 RGB 自动分割", "en": "RGB Auto Segmentation"},
     "adv.registration": {"zh": "波段配准（Red→NIR）",
                          "en": "Band registration (Red→NIR)"},
     "adv.shadow": {"zh": "阴影叶片恢复", "en": "Shadow leaf recovery"},
     "adv.green": {"zh": "绿色污染清除", "en": "Green artifact removal"},
+    "adv.canopy_structure": {"zh": "成熟/倒伏像素级去阴影除草", "en": "Mature/lodged pixel shadow & weed filter"},
     "adv.threshold_prefix": {"zh": "阈值 ", "en": "Thr. "},
     "adv.dilation_prefix": {"zh": "扩张 ", "en": "Dil. "},
     "out.transparent": {"zh": "清理后的地面背景设为透明（NoData / Alpha 透明通道）",
@@ -340,6 +372,9 @@ STRINGS: dict[str, dict[str, str]] = {
     "log.trial_done": {
         "zh": "[{0}] 快速试算完成：植被={1:.1f}% | NDVI阈值={2:.3f} (缩放={3:.2f})",
         "en": "[{0}] Quick trial done: veg={1:.1f}% | NDVI>{2:.3f} (scale={3:.2f})"},
+    "log.trial_done_scene": {
+        "zh": "[{0}] 快速试算完成：识别场景={1} | 植被={2:.1f}% | {3}>{4:.3f} (缩放={5:.2f})",
+        "en": "[{0}] Quick trial done: scene={1} | veg={2:.1f}% | {3}>{4:.3f} (scale={5:.2f})"},
     "log.trial_fail": {"zh": "[{0}] 快速试算失败: {1}",
                        "en": "[{0}] Quick trial failed: {1}"},
 
@@ -380,11 +415,12 @@ STRINGS: dict[str, dict[str, str]] = {
             "1. 点击「浏览…」选择存放 .tif 或 ENVI 高光谱影像的输入目录<br>"
             "2. 在「传感器与波段选择」中选择对应设备（如 DJI M3M、Cubert X20P 164波段、MicaSense 等），"
             "或点击「波段波长表」直接从 Excel 粘贴波长 / 导入 .hdr<br>"
-            "3. 在「性能与并行优化」中按电脑配置选择档位（低配选「省内存」，高配选「高性能」）<br>"
-            "4. 可先点击「⚡ 快速试算」1 秒预览调参，满意后点击「▶ 开始处理」<br><br>"
+            "3. 默认已开启「智能场景识别」，会逐图自动识别闭冠/黄化/苗期/湿土垄沟/强阴影/绿边并计算土壤锚定阈值；"
+            "也可切换其他场景预设或使用「手动固定阈值」<br>"
+            "4. 可先点击「快速试算」1 秒预览效果，满意后勾选文件并点击「▶ 开始处理」<br><br>"
             "<b>高光谱支持</b><br>"
             "· 支持多波段 GeoTIFF 与带 .hdr 的 ENVI 格式（.bsq/.bil/.bip/.img/.dat）<br>"
-            "· 按需读取 Red/NIR 波段并流式分块写出，低内存电脑也能处理 164~300 波段高光谱<br><br>"
+            "· 按需读取波段并流式分块写出，智能满载本机多核与内存<br><br>"
             "<b>隐私说明</b><br>"
             "本软件不联网、不上传任何数据；日志与界面中的本机路径已自动脱敏显示。"),
         "en": (
@@ -392,22 +428,23 @@ STRINGS: dict[str, dict[str, str]] = {
             "1. Click \"Browse…\" and select the folder with .tif or ENVI hyperspectral imagery<br>"
             "2. Choose a sensor preset (DJI M3M, Cubert X20P 164-band, MicaSense, etc.), "
             "or open \"Wavelength Table\" to paste from Excel or import an ENVI .hdr file<br>"
-            "3. Pick a Performance profile (Eco for low-RAM PCs, High Performance for workstations)<br>"
-            "4. Click \"⚡ Quick Trial\" to preview in ~1s, then click \"▶ Start\" for full batch<br><br>"
+            "3. Smart Scene Recognition is enabled by default to automatically adapt index, "
+            "soil-anchored threshold, and NIR floor per image; you can also pick a preset or Manual Fixed Threshold<br>"
+            "4. Click \"Quick Trial\" to preview in ~1s, then check files and click \"▶ Start\"<br><br>"
             "<b>Hyperspectral Support</b><br>"
             "· Supports multi-band GeoTIFF and ENVI (.bsq/.bil/.bip/.img/.dat with .hdr)<br>"
-            "· On-demand band reading + streaming chunked write keeps memory low even for 164–300 bands<br><br>"
+            "· On-demand band reading + streaming chunked write with automatic multi-core scheduling<br><br>"
             "<b>Privacy</b><br>"
             "100% offline. Local paths in UI and logs are automatically redacted."),
     },
     "dlg.about_title": {"zh": "关于", "en": "About"},
     "dlg.about_html": {
         "zh": ("<b>{0}</b><br>版本 {1}<br><br>"
-               "基于 NDVI Otsu + NIR 下限的多光谱/高光谱地面去除软件。<br>"
-               "支持主流无人机多光谱与高光谱设备预设、Excel 波长粘贴、流式低内存与多线程加速。<br><br>"
+               "面向多光谱/高光谱/RGB 的智能场景识别与土壤锚定植被提取软件。<br>"
+               "支持逐图自动场景诊断、主流无人机传感器预设、Excel 波长粘贴、流式低内存与多线程加速。<br><br>"
                "作者：{2} · MIT 许可证"),
         "en": ("<b>{0}</b><br>Version {1}<br><br>"
-               "NDVI-Otsu + NIR-floor vegetation extraction for multispectral and hyperspectral imagery.<br>"
+               "Automatic per-image scene recognition and soil-anchored vegetation extraction for multi/hyperspectral and RGB imagery.<br>"
                "Supports sensor presets, Excel wavelength paste, ENVI .hdr, streaming low-RAM & multi-threading.<br><br>"
                "Author: {2} · MIT License"),
     },
@@ -433,6 +470,9 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "Preview not generated yet.\nClick \"Quick Trial\" to preview current parameters."},
     "preview.trial_title": {"zh": "{0} — 快速试算（植被 {1:.1f}% · NDVI>{2:.3f}）",
                             "en": "{0} — Quick Trial (Veg {1:.1f}% · NDVI>{2:.3f})"},
+    "preview.trial_title_scene": {
+        "zh": "{0} — 快速试算 · {1}（植被 {2:.1f}% · {3}>{4:.3f}）",
+        "en": "{0} — Quick Trial · {1} (Veg {2:.1f}% · {3}>{4:.3f})"},
     "preview.load_failed": {"zh": "预览图读取失败:", "en": "Failed to load preview:"},
     "preview.read_failed": {"zh": "读取失败", "en": "Load failed"},
 
@@ -461,11 +501,17 @@ STRINGS: dict[str, dict[str, str]] = {
     "tip.chunk_mb": {"zh": "流式写出时每块的目标内存上限（MB）；内存紧张时调小",
                      "en": "Target memory budget per write chunk (MB); lower for tight RAM"},
     "tip.method": {
-        "zh": "标准 Otsu：NDVI Otsu + 固定 NIR 百分位；\n"
-              "自适应：冠层整体偏高时自动压低阈值，防止把冠层阴影当土壤。",
-        "en": "Standard Otsu: NDVI Otsu + fixed NIR percentile;\n"
-              "Adaptive: lowers the threshold when the canopy is overall high, "
-              "avoiding canopy shadows being treated as soil."},
+        "zh": "智能场景识别：逐图分析光谱分布并采用土壤锚定 Otsu，防止周边树木拉高阈值；\n"
+              "标准 Otsu：指数 Otsu + 固定 NIR 百分位；\n"
+              "自适应：冠层整体偏高时自动压低阈值，防止把冠层阴影当土壤；\n"
+              "手动固定阈值：直接使用你填写的指数阈值下限。",
+        "en": "Auto Scene Recognition: diagnoses each image and uses soil-anchored Otsu to avoid tree pull;\n"
+              "Standard Otsu: index Otsu + fixed NIR percentile;\n"
+              "Adaptive: lowers threshold on dense canopies;\n"
+              "Manual Fixed Threshold: applies your exact index cutoff."},
+    "tip.manual_threshold": {
+        "zh": "仅在「手动固定阈值」模式下生效：直接保留指数大于该值的像素（如 0.25）",
+        "en": "Active in Manual Fixed Threshold mode: keeps pixels with index strictly above this value (e.g. 0.25)"},
     "tip.ndvi_margin": {"zh": "Otsu 阈值的安全余量，越大保留越严格",
                         "en": "Safety margin on the Otsu threshold; higher keeps "
                               "vegetation more strictly"},
@@ -497,6 +543,9 @@ STRINGS: dict[str, dict[str, str]] = {
     "tip.green_dil": {"zh": "绿色异常区域向外扩张像素，确保边缘被清除",
                       "en": "Dilate green artifact regions outward to fully "
                             "remove the edges"},
+    "tip.canopy_structure": {
+        "zh": "基于像素级多光谱（含红边）与局部亮度去阴影，无粗块失真，保留黄化/白化成熟玉米、高氮玉米及倒伏冠层，去除叶片黑边阴影、杂草/林带与裸路",
+        "en": "Uses pixel-native multispectral cues (incl. RedEdge) and local brightness without coarse distortion to keep yellowing, green, and lodged maize while removing dark leaf rims, weeds, tree borders, and roads"},
     "tip.transparent": {
         "zh": "将清理掉的地面/土壤设为透明：\n"
               "· RGB 影像自动写入 Alpha 透明通道\n"
@@ -558,11 +607,20 @@ def tr(key: str, *args) -> str:
 
 
 def method_label(method: str) -> str:
-    if method in ("standard", "adaptive"):
+    if method in ("auto_scene", "standard", "adaptive", "manual"):
         return tr(f"method.{method}")
     if method == "tif_file111":
         return tr("method.standard")
     return tr("param.method")
+
+
+def detected_scene_label(scene_key: str) -> str:
+    if scene_key in (
+        "full_canopy", "mature_row_crop", "yellowing_mature", "seedling",
+        "wet_dark_soil", "strong_shadow", "green_fringe", "general", "rgb_auto",
+    ):
+        return tr(f"detected.{scene_key}")
+    return scene_key or ""
 
 
 def stage_label(stage: str) -> str:
