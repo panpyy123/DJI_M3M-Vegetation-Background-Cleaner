@@ -442,11 +442,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "zh": ("<b>{0}</b><br>版本 {1}<br><br>"
                "面向多光谱/高光谱/RGB 的智能场景识别与土壤锚定植被提取软件。<br>"
                "支持逐图自动场景诊断、主流无人机传感器预设、Excel 波长粘贴、流式低内存与多线程加速。<br><br>"
-               "作者：{2} · MIT 许可证"),
+               "作者：{2} · PolyForm Noncommercial 1.0.0（仅限非商用）"),
         "en": ("<b>{0}</b><br>Version {1}<br><br>"
                "Automatic per-image scene recognition and soil-anchored vegetation extraction for multi/hyperspectral and RGB imagery.<br>"
                "Supports sensor presets, Excel wavelength paste, ENVI .hdr, streaming low-RAM & multi-threading.<br><br>"
-               "Author: {2} · MIT License"),
+               "Author: {2} · PolyForm Noncommercial 1.0.0 (Noncommercial Only)"),
     },
     "common.yes": {"zh": "是", "en": "Yes"},
     "common.no": {"zh": "否", "en": "No"},

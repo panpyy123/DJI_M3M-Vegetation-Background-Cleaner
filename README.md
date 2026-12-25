@@ -4,7 +4,7 @@
 
 [![Tests](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions/workflows/tests.yml/badge.svg)](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/panpyy123/DJI_M3M-Vegetation-Background-Cleaner?display_name=tag)](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-3b556e.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-3b556e.svg)](LICENSE)
 
 > **One-click soil removal & clean vegetation extraction for UAV multispectral, hyperspectral (164–300+ bands), and standard RGB imagery — zero setup, offline, and beginner-friendly.**
 
@@ -78,9 +78,11 @@ If VegExtract helps your research, please consider starring the repository and c
   title   = {VegExtract: Multi/Hyperspectral and RGB Vegetation Extraction Tool},
   version = {1.6.0},
   year    = {2026},
-  license = {MIT},
+  license = {PolyForm-Noncommercial-1.0.0},
   url     = {https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner}
 }
 ```
 
-Released under the [MIT License](LICENSE) © 2026 Pan Yanyu.
+Released under the [PolyForm Noncommercial License 1.0.0](LICENSE) © 2026 Pan Yanyu — free for personal, academic, and noncommercial use, modification, redistribution, and derivative works; commercial use, resale, and sublicensing are prohibited without separate written permission.
+
+`Required Notice: Copyright (c) 2026 Pan Yanyu (https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner)`

@@ -4,7 +4,7 @@
 
 [![Tests](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions/workflows/tests.yml/badge.svg)](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/panpyy123/DJI_M3M-Vegetation-Background-Cleaner?display_name=tag)](https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-3b556e.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-3b556e.svg)](LICENSE)
 
 > **傻瓜式一键去土留绿桌面软件——支持无人机多光谱、高光谱（164~300+ 波段）与普通 RGB 航拍影像，下载解压即用，纯离线、免装 Python。**
 
@@ -68,4 +68,8 @@
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 Pan Yanyu
+[PolyForm Noncommercial License 1.0.0](LICENSE) © 2026 Pan Yanyu
+
+允许出于非商业目的（个人使用、科研、教学等）自由使用、复制、修改、合并、发布及基于本项目开发新软件；**禁止任何商业用途、转卖及再许可（sublicensing）**。如需商业授权，请联系作者获取书面许可。
+
+`Required Notice: Copyright (c) 2026 Pan Yanyu (https://github.com/panpyy123/DJI_M3M-Vegetation-Background-Cleaner)`
